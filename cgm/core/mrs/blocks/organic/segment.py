@@ -2146,6 +2146,15 @@ def rig_prechecks(self):
                     'Bezier/bezier is not a viable path. '
                     'Bezier/Ribbon or Bezier/Parent is recommended')
 
+        # Temporary block until rigShapes_utils ik_base builds the cube from an unflipped source (MRS-002).
+        if (str_ikSetup == 'bezier'
+                and mBlock.getEnumValueString('ikBase') == 'cube'
+                and mBlock.atUtils('get_side') == 'left'
+                and mBlock.getEnumValueString('reverseSetup') != 'fkOnly'):
+            self.l_precheckErrors.append(
+                "ikBase 'cube' with bezier IK on a Left segment flips the IK root 180 deg "
+                "(known issue MRS-002). Set ikBase to 'simple' until fixed.")
+
         if mBlock.getEnumValueString('squashMeasure') == 'pointDist':
             self.l_precheckWarnings.append(
                 'squashMeasure pointDist is experimental — prefer arcLength for production rigs.')
@@ -3016,8 +3025,13 @@ def rig_shapes(self):
                     #mCrv.delete()
                     continue
                 else:"""
-                #mHandleFactory.color(mCrv.mNode, controlType = 'main')        
-                CORERIG.shapeParent_in_place(mJnt.mNode,ml_fkShapes[i].mNode, True, replaceShapes=True)            
+                #mHandleFactory.color(mCrv.mNode, controlType = 'main')
+                # buildEnd=joint drops the end cast target, but the end reverse control is the reverse chain root and needs a shape.
+                if i < len(ml_fkShapes):
+                    mShapeSource = ml_fkShapes[i]
+                else:
+                    mShapeSource = ml_fkShapes[-1]
+                CORERIG.shapeParent_in_place(mJnt.mNode,mShapeSource.mNode, True, replaceShapes=True)
 
 
 
