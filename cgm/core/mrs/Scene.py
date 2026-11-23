@@ -6242,6 +6242,12 @@ example:
                 ann='p4 sync — update asset directory and all files below to head revision',
                 c=cgmGEN.Callback(self._defer_ui, self.uiFunc_p4_sync_asset_directory),
                 en=self._scene_p4_connected()))
+            self.ml_p4_options_dir_asset.append(mUI.MelMenuItem(
+                self.assetTSLpum,
+                label='Reconcile (add/edit/delete)...',
+                ann='p4 reconcile -a -e -d — preview, then add untracked / open edited / mark deleted files below',
+                c=cgmGEN.Callback(self._defer_ui, self.uiFunc_p4_reconcile_asset_directory),
+                en=self._scene_p4_connected()))
 
         mUI.MelMenuItemDiv(self.assetTSLpum)
         mUI.MelMenuItem(self.assetTSLpum, label="Delete",
@@ -6487,7 +6493,8 @@ example:
             c=cgmGEN.Callback(self.uiFunc_p4_shelve_file, list_key),
             en=_en))
 
-    def _append_p4_get_latest_dir_item(self, pum, track_list, callback, enabled=False):
+    def _append_p4_get_latest_dir_item(self, pum, track_list, callback, enabled=False,
+                                       reconcile_callback=None):
         track_list[:] = []
         if not self._scene_p4_menu_active():
             return
@@ -6497,6 +6504,99 @@ example:
             ann='p4 sync — update directory and all files below to head revision',
             c=cgmGEN.Callback(self._defer_ui, callback),
             en=bool(enabled and self._scene_p4_connected())))
+        if reconcile_callback:
+            track_list.append(mUI.MelMenuItem(
+                pum,
+                label='Reconcile (add/edit/delete)...',
+                ann='p4 reconcile -a -e -d — preview, then add untracked / open edited / mark deleted files below',
+                c=cgmGEN.Callback(self._defer_ui, reconcile_callback),
+                en=bool(enabled and self._scene_p4_connected())))
+
+    def _uiFunc_p4_reconcile_directory_path(self, path, list_key=None):
+        """Preview p4 reconcile for a directory, confirm with counts, then apply to the default changelist."""
+        _path = os.path.normpath(path) if path else None
+        if not _path or not os.path.isdir(_path):
+            return log.warning('P4 Reconcile: no directory selected')
+        _user, _client = self._scene_p4_connection()
+        if not _user or not _client:
+            return log.warning('P4 Reconcile: set user/client in cgmP4')
+        import cgm.core.lib.perforce as P4UTIL
+        P4UTIL.save_connection_prefs(p4_user=_user, p4_client=_client)
+
+        log.info('P4 Reconcile: previewing {0}'.format(_path))
+        _res = self._scene_p4_reconcile_run(_path, True, _user, _client)
+        if not _res.get('ok'):
+            return log.error('P4 Reconcile preview failed: {0} | {1}'.format(
+                _path, _res.get('stderr') or 'unknown'))
+        _counts = _res.get('counts') or {}
+        _action_lines = _res.get('action_lines') or []
+        if _res.get('no_work'):
+            return log.info('P4 Reconcile: nothing to reconcile — {0}'.format(_path))
+        for _line in _action_lines:
+            log.info('P4 Reconcile preview | {0}'.format(_line))
+
+        if sum(_counts.values()):
+            _summary = 'Add: {0}    Edit: {1}    Delete: {2}'.format(
+                _counts.get('add', 0), _counts.get('edit', 0), _counts.get('delete', 0))
+        else:
+            log.warning(
+                'P4 Reconcile: preview returned {0} line(s) but add/edit/delete wording '
+                'was not recognized — showing raw output'.format(len(_action_lines)))
+            _summary = 'Files: {0} (types not recognized)\n\n{1}'.format(
+                len(_action_lines), '\n'.join(_action_lines[:10]))
+            if len(_action_lines) > 10:
+                _summary += '\n... (+{0} more, see Script Editor)'.format(len(_action_lines) - 10)
+
+        _msg = (
+            'Reconcile directory and all files below?\n\n{0}\n\n'
+            '{1}\n\n'
+            'Files open in the default changelist. Nothing is submitted.'
+        ).format(_path, _summary)
+        _result = mc.confirmDialog(
+            title='Reconcile',
+            message=_msg,
+            button=['Reconcile', 'Cancel'],
+            defaultButton='Cancel',
+            cancelButton='Cancel',
+            dismissString='Cancel',
+        )
+        if _result != 'Reconcile':
+            return
+        self._defer_ui(self._uiFunc_p4_reconcile_directory_run, _path, list_key)
+
+    def _scene_p4_reconcile_run(self, path, preview, user, client):
+        """Run P4UTIL.reconcile_directory under a progress bar (try/finally). Not cancellable mid-call."""
+        import cgm.core.lib.perforce as P4UTIL
+        _label = 'P4 Reconcile preview' if preview else 'P4 Reconcile'
+        _progress_bar = self._scene_list_progress_begin(
+            '{0} | {1}'.format(_label, path), max_steps=100)
+        try:
+            mc.refresh()
+        except Exception:
+            pass
+        try:
+            return P4UTIL.reconcile_directory(
+                path, preview=preview, changelist=None, p4_user=user, p4_client=client)
+        finally:
+            self._scene_list_progress_end(_progress_bar)
+
+    def _uiFunc_p4_reconcile_directory_run(self, path, list_key=None):
+        _path = os.path.normpath(path) if path else None
+        if not _path or not os.path.isdir(_path):
+            return
+        _user, _client = self._scene_p4_connection()
+        if not _user or not _client:
+            return log.warning('P4 Reconcile: set user/client in cgmP4')
+        _res = self._scene_p4_reconcile_run(_path, False, _user, _client)
+        if not _res.get('ok'):
+            return log.error('P4 Reconcile failed: {0} | {1}'.format(
+                _path, _res.get('stderr') or 'unknown'))
+        _counts = _res.get('counts') or {}
+        for _line in _res.get('lines') or []:
+            log.info('P4 Reconcile | {0}'.format(_line))
+        log.info('P4 Reconcile complete: {0} | add {1}, edit {2}, delete {3}'.format(
+            _path, _counts.get('add', 0), _counts.get('edit', 0), _counts.get('delete', 0)))
+        self._scene_p4_after_sync_directory(_path, list_key=list_key)
 
     def _p4_sync_progress_tick(self, progress_bar, count, line):
         _short = line if len(line) <= 72 else '...{0}'.format(line[-69:])
@@ -6890,6 +6990,23 @@ example:
             return log.warning('P4 Get Latest: no asset selected')
         _path = os.path.normpath(os.path.join(self.path_dir_category, self.selectedAsset))
         self._uiFunc_p4_sync_directory_path(_path, list_key='asset')
+
+    def uiFunc_p4_reconcile_directory(self, list_key=None, *args):
+        if not list_key:
+            return log.warning('P4 Reconcile: no list context')
+        _path = self._scene_p4_selected_dir_path(list_key)
+        self._uiFunc_p4_reconcile_directory_path(_path, list_key=list_key)
+
+    def uiFunc_p4_reconcile_version_directory(self, *args):
+        self._uiFunc_p4_reconcile_directory_path(
+            self._version_files_parent_directory(),
+            list_key='version')
+
+    def uiFunc_p4_reconcile_asset_directory(self, *args):
+        if not self.selectedAsset or not self.path_dir_category:
+            return log.warning('P4 Reconcile: no asset selected')
+        _path = os.path.normpath(os.path.join(self.path_dir_category, self.selectedAsset))
+        self._uiFunc_p4_reconcile_directory_path(_path, list_key='asset')
 
     def uiFunc_p4_sync_project_root(self, *args):
         _path = self._scene_p4_project_root_path()
@@ -7415,7 +7532,8 @@ example:
 
         mUI.MelMenuItemDiv(pum, label='Directory')
         self._append_p4_get_latest_dir_item(
-            pum, self.ml_p4_options_dir_set, partial(self.uiFunc_p4_sync_directory, 'sets'))
+            pum, self.ml_p4_options_dir_set, partial(self.uiFunc_p4_sync_directory, 'sets'),
+            reconcile_callback=partial(self.uiFunc_p4_reconcile_directory, 'sets'))
         mUI.MelMenuItem(pum, label="Explorer", command=self.OpenSubTypeDirectory)
         mUI.MelMenuItem(pum, ann="Open Maya file", c=lambda *a: self.uiPath_mayaOpen_subType(), label='Open Maya here')
         mUI.MelMenuItem(pum, ann="Save Maya file", c=lambda *a: self.uiPath_mayaSaveTo_sets(), label='Save Maya here')
@@ -7466,7 +7584,8 @@ example:
 
         mUI.MelMenuItemDiv(pum, label='Directory')
         self._append_p4_get_latest_dir_item(
-            pum, self.ml_p4_options_dir_variant, partial(self.uiFunc_p4_sync_directory, 'variation'))
+            pum, self.ml_p4_options_dir_variant, partial(self.uiFunc_p4_sync_directory, 'variation'),
+            reconcile_callback=partial(self.uiFunc_p4_reconcile_directory, 'variation'))
         mUI.MelMenuItem(pum, label="Explorer", command=self.OpenVariationDirectory)
         mUI.MelMenuItem(pum, ann="Open Maya file", c=lambda *a: self.uiPath_mayaOpen_variant(), label='Open Maya here')
         mUI.MelMenuItem(pum, ann="Save Maya file", c=lambda *a: self.uiPath_mayaSaveTo_variant(), label='Save Maya here')
@@ -7512,7 +7631,8 @@ example:
         mUI.MelMenuItemDiv(pum, label='Directory')
         self._append_p4_get_latest_dir_item(
             pum, self.ml_p4_options_dir_version, self.uiFunc_p4_sync_version_directory,
-            enabled=True)
+            enabled=True,
+            reconcile_callback=self.uiFunc_p4_reconcile_version_directory)
         mUI.MelMenuItem(pum, label="Explorer", command=self.OpenVersionDirectory)
         mUI.MelMenuItem(pum, ann="Save Maya file", c=lambda *a: self.uiPath_mayaSaveTo_version(), label='Save Maya here')
         mUI.MelMenuItem(pum, label="Refresh", command=lambda *a: self._defer_ui(self._refreshVersionList))

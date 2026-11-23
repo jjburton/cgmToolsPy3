@@ -3604,6 +3604,81 @@ def sync_directory(
     return _out
 
 
+def _reconcile_action_counts(lines):
+    """Count add / edit / delete from p4 reconcile output lines (preview or applied)."""
+    _counts = {'add': 0, 'edit': 0, 'delete': 0}
+    for _line in lines or []:
+        _low = _line.lower()
+        if _low.startswith('error:') or ' - ' not in _low:
+            continue
+        if 'reconcile to add' in _low or 'opened for add' in _low:
+            _counts['add'] += 1
+        elif 'reconcile to edit' in _low or 'opened for edit' in _low:
+            _counts['edit'] += 1
+        elif 'reconcile to delete' in _low or 'opened for delete' in _low:
+            _counts['delete'] += 1
+    return _counts
+
+
+def reconcile_directory(dir_path, preview=False, changelist=None, p4_user=None, p4_client=None,
+                        force=False):
+    """
+    p4 reconcile -a -e -d <dir>/... — add untracked, open edited, mark deleted files.
+
+    preview: pass -n (no changes made; lines describe what would happen).
+    changelist: None = default changelist (same convention as edit / add).
+    Returns the _write_result dict plus 'counts' ({'add','edit','delete'}) and 'target'.
+    """
+    _dir = _normalize_disk_path(dir_path)
+    if not _dir:
+        return {'ok': False, 'action': 'reconcile', 'path': dir_path, 'stderr': 'path is empty',
+                'lines': [], 'counts': _reconcile_action_counts([])}
+    if not os.path.isdir(_dir):
+        return {'ok': False, 'action': 'reconcile', 'path': _dir, 'stderr': 'not a directory',
+                'lines': [], 'counts': _reconcile_action_counts([])}
+
+    _user, _client, _err = _require_connection(p4_user, p4_client)
+    if _err:
+        return {'ok': False, 'action': 'reconcile', 'path': _dir, 'stderr': _err,
+                'lines': [], 'counts': _reconcile_action_counts([])}
+    if not is_available(force=force, p4_user=_user, p4_client=_client):
+        return {'ok': False, 'action': 'reconcile', 'path': _dir, 'stderr': 'p4 info failed',
+                'lines': [], 'counts': _reconcile_action_counts([])}
+
+    _target = _fstat_target_recursive(_dir)
+    _args = ['reconcile']
+    if preview:
+        _args.append('-n')
+    _args.extend(['-a', '-e', '-d'])
+    if changelist is not None and not preview:
+        _args.extend(['-c', str(changelist)])
+    _args.append(_target)
+
+    log.debug('p4 reconcile | {0}'.format(' '.join(_args)))
+    _res = _p4run(*_args, p4_user=_user, p4_client=_client, ztag=False)
+    # p4 reconcile reports "no file(s) to reconcile." on stderr/lines with exit 0 or 1.
+    _lines = _res.get('lines') or []
+    _no_work = any('no file(s) to reconcile' in l.lower() for l in _lines) or \
+        'no file(s) to reconcile' in (_res.get('stderr') or '').lower()
+    _out = _write_result('reconcile', _dir, _res)
+    if _no_work and not any(l.lower().startswith('error:') and 'no file(s)' not in l.lower() for l in _lines):
+        _out['ok'] = True
+        _out['stderr'] = ''
+    # Non-error output lines other than the "no file(s)" notice = files p4 reported on.
+    _out['action_lines'] = [
+        l for l in _lines
+        if l.strip() and not l.lower().startswith('error:') and 'no file(s) to reconcile' not in l.lower()]
+    _out['no_work'] = bool(_no_work or not _out['action_lines'])
+    _out['target'] = _target
+    _out['preview'] = bool(preview)
+    _out['counts'] = _reconcile_action_counts(_lines)
+
+    if _out['ok'] and not preview:
+        invalidate_fstat_directory(_dir, p4_user=_user, p4_client=_client)
+        flush_unknown_cache_root(_dir, p4_user=_user, p4_client=_client)
+    return _out
+
+
 def sync_workspace(force=False, p4_user=None, p4_client=None):
     """p4 sync — update entire client workspace to head."""
     _user, _client, _err = _require_connection(p4_user, p4_client)
