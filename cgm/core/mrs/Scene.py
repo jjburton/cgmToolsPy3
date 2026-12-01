@@ -34,6 +34,7 @@ import Red9.core.Red9_General as r9General
 import cgm.core.mrs.SceneDat as SCENEDAT
 import cgm.core.lib.string_utils as CORESTRING
 import cgm.core.lib.path_utils as PATHUTIL
+import cgm.core.lib.mayaSettings_utils as MAYASET
 import cgm.core.lib.texture_utils as TEXTURE
 
 import cgm.core.classes.GuiFactory as cgmUI
@@ -295,6 +296,7 @@ example:
         self.var_posePathLocal = cgmMeta.cgmOptionVar('cgmVar_mrs_localPosePath',defaultValue = '')
         self.var_posePathProject = cgmMeta.cgmOptionVar('cgmVar_mrs_projectPosePath',defaultValue = '')        
         self.var_updateRigs               = cgmMeta.cgmOptionVar("cgmVar_sceneUI_updateRigs", defaultValue = 0)
+        self.var_autoUpAxisOnOpen         = cgmMeta.cgmOptionVar("cgmVar_sceneUI_auto_up_axis_on_open", varType = 'int', defaultValue = 1)
 
 
         self.var_bakeSet                     = cgmMeta.cgmOptionVar('cgm_bake_set', varType="string",defaultValue = 'bake_tdSet')
@@ -3046,7 +3048,11 @@ example:
                                                      c=lambda *a: mc.evalDeferred(self.SaveOptions, lp=True))
         self.cb_alwaysSendReferenceFiles =  mUI.MelMenuItem( self.uiMenu_OptionsMenu, l="Always Send References",
                                                              checkBox= int(self.var_alwaysSendReferenceFiles.getValue()),
-                                                               c = lambda *a:mc.evalDeferred(self.var_alwaysSendReferenceFiles.toggle,lp=True))        
+                                                               c = lambda *a:mc.evalDeferred(self.var_alwaysSendReferenceFiles.toggle,lp=True))
+        self.cb_autoUpAxisOnOpen = mUI.MelMenuItem( self.uiMenu_OptionsMenu, l="Auto Up-Axis Switch on Open",
+                                                    ann="When a file opened through Scene has a different up axis (Y/Z) than the session had, refresh the view/cameras for the new axis (same fix as Utils > Switch Up)",
+                                                    checkBox= int(self.var_autoUpAxisOnOpen.getValue()),
+                                                    c = lambda *a:mc.evalDeferred(self.var_autoUpAxisOnOpen.toggle,lp=True))
 
 
 
@@ -4790,7 +4796,7 @@ example:
             print "No version selected"
             return
         """
-        if VALID.fileOpen(self.versionFile,True,True):
+        if self._open_with_up_axis_check(VALID.fileOpen, self.versionFile, True, True):
             self.refreshMetaData()
 
         if cgmGEN.__mayaVersionInt__ > 2021:
@@ -4800,6 +4806,45 @@ example:
                     print("sceneConfigurationScriptNode: {}".format(_before))
                     import maya.mel as MEL
                     MEL.eval(_before)
+
+    def _open_with_up_axis_check(self, open_fn, *args, **kws):
+        """Run a Scene file-open callable; if enabled, switch the session up axis to match the opened file.
+
+        Maya neither stores nor applies upAxis on open, so the file's axis is inferred from its
+        startup cameras (MAYASET.sceneUp_detect_from_cameras). If it differs from the session axis,
+        run the full Switch Up to that axis (sceneUp_set + sceneUp_refresh_view).
+        Returns open_fn's result. The auto step never raises.
+        """
+        _str_func = '_open_with_up_axis_check'
+        _res = open_fn(*args, **kws)
+
+        try:
+            if self.var_autoUpAxisOnOpen.getValue():
+                # open_fn is synchronous, but read the cameras once Maya is idle so the loaded
+                # scene (not stale pre-open state) is what gets inspected.
+                mc.evalDeferred(self._up_axis_apply_after_open, lp=True)
+        except Exception as err:
+            log.warning("{0} | could not arm auto up-axis switch | {1}".format(_str_func, err))
+        return _res
+
+    def _up_axis_apply_after_open(self):
+        """Deferred half of _open_with_up_axis_check: detect the file axis, switch if it differs."""
+        _str_func = '_up_axis_apply_after_open'
+        try:
+            _session = MAYASET.sceneUp_get()
+            _detected = MAYASET.sceneUp_detect_from_cameras()
+            if _detected is None:
+                _action = 'undetected (no change)'
+            elif _detected == _session:
+                _action = 'no change'
+            else:
+                MAYASET.sceneUp_set(_detected)
+                MAYASET.sceneUp_refresh_view()
+                _action = 'switched {0} -> {1}'.format(_session, _detected)
+            log.info("{0} | scene: {1} | session up: {2} | file up (from cameras): {3} | {4}".format(
+                _str_func, mc.file(q=True, sn=True) or '<untitled>', _session, _detected, _action))
+        except Exception as err:
+            log.warning("{0} | auto up-axis switch failed | {1}".format(_str_func, err))
 
     def uiFuncTF_update(self,tf,datDict, datKey, refreshDisplay = False):
         _str_func = 'uiFuncTF_update'
@@ -5753,7 +5798,7 @@ example:
         _res = mc.fileDialog2(fileMode=1, dir=path)
         if _res:
             log.warning("Opening: {0}".format(_res[0]))
-            mc.file(_res[0], o=True, f=True, pr=True)
+            self._open_with_up_axis_check(mc.file, _res[0], o=True, f=True, pr=True)
             return
         log.warning("Unknown path: {0}".format(path))
 
@@ -7796,7 +7841,7 @@ example:
     def OpenRig(self, filename, *args):
         rigPath = filename #os.path.normpath(os.path.join(self.path_asset, "%s_rig.mb" % self.assetList['scrollList'].getSelectedItem() ))
         if os.path.exists(rigPath):
-            mc.file(rigPath, o=True, f=True, ignoreVersion=True)
+            self._open_with_up_axis_check(mc.file, rigPath, o=True, f=True, ignoreVersion=True)
 
     def ReferenceRig(self, filename, assetName, *args):
         _str_func = 'Scene.ReferenceRig'

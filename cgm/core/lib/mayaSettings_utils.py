@@ -169,9 +169,13 @@ def _restore_default_camera_home_commands():
         if not mc.objExists(_cam):
             continue
         try:
-            if not mc.attributeQuery('homeCommand', node=_cam, exists=True):
+            _shapes = mc.listRelatives(_cam, shapes=True, type='camera', fullPath=True) or []
+            if not _shapes:
                 continue
-            _attr = '{0}.homeCommand'.format(_cam)
+            _camShape = _shapes[0]
+            if not mc.attributeQuery('homeCommand', node=_camShape, exists=True):
+                continue
+            _attr = '{0}.homeCommand'.format(_camShape)
             if mc.getAttr(_attr) != _cmd:
                 mc.setAttr(_attr, _cmd, type='string')
                 log.debug(cgmGEN.logString_msg(_str_func, 'Restored {0}'.format(_cam)))
@@ -202,6 +206,75 @@ def _viewport_go_default_view():
     _animate = mc.optionVar(q='animateRoll') if mc.optionVar(exists='animateRoll') else False
     mc.viewSet(_cam, home=True, animate=_animate)
 
+_UP_DETECT_MIN_DOT = 0.9
+
+def _startup_ortho_camera_view_dir(side_name, home_flag):
+    """(short name, world view direction) of the startup ortho camera for one side ('top'/'front'), or None.
+
+    Camera is found by startupCamera + orthographic, then matched by transform name
+    (namespace/path stripped) or by its homeCommand flag (e.g. 'viewSet -t'), so renamed
+    cameras still resolve when their homeCommand is intact.
+    """
+    _match = None
+    for _shape in (mc.ls(type='camera', long=True) or []):
+        if not mc.camera(_shape, q=True, startupCamera=True):
+            continue
+        if not mc.camera(_shape, q=True, orthographic=True):
+            continue
+        _xform = (mc.listRelatives(_shape, parent=True, fullPath=True) or [None])[0]
+        if not _xform:
+            continue
+        _short = _xform.split('|')[-1].split(':')[-1]
+        _home = ''
+        if mc.attributeQuery('homeCommand', node=_shape, exists=True):
+            _home = mc.getAttr('{0}.homeCommand'.format(_shape)) or ''
+        if _short == side_name or _home.startswith('viewSet {0}'.format(home_flag)):
+            _match = _xform
+            break
+    if not _match:
+        return None, None
+    _m = mc.xform(_match, q=True, ws=True, m=True)
+    # camera looks down its local -Z; local Z axis is matrix row 2 (m[8:11])
+    return _match.split('|')[-1], (-_m[8], -_m[9], -_m[10])
+
+def _dominant_axis(vec):
+    """'x'/'y'/'z' when vec points mostly along one world axis (either sign), else None."""
+    _abs = [abs(v) for v in vec]
+    _i = _abs.index(max(_abs))
+    if _abs[_i] < _UP_DETECT_MIN_DOT:
+        return None
+    return 'xyz'[_i]
+
+def sceneUp_detect_from_cameras():
+    """Infer the opened scene's up axis ('y' or 'z') from its startup cameras, or None.
+
+    Maya neither stores nor applies upAxis when a file is opened, so the file's axis is read
+    from the camera transforms saved in it: the 'top' ortho camera looks down the up axis,
+    the 'front' ortho camera looks along the other one (Y-up: top=Y, front=Z; Z-up: top=Z,
+    front=Y). If front is available it must agree with top, else None (ambiguous).
+    """
+    _str_func = 'sceneUp_detect_from_cameras'
+    try:
+        _topName, _topVec = _startup_ortho_camera_view_dir('top', '-t')
+        _frontName, _frontVec = _startup_ortho_camera_view_dir('front', '-f')
+        _top = _dominant_axis(_topVec or (0, 0, 0))
+        _front = _dominant_axis(_frontVec or (0, 0, 0))
+        log.info(cgmGEN.logString_msg(_str_func, "scene: {0} | top: {1} {2} -> {3} | front: {4} {5} -> {6}".format(
+            mc.file(q=True, sn=True) or '<untitled>',
+            _topName, [round(v, 2) for v in (_topVec or ())], _top,
+            _frontName, [round(v, 2) for v in (_frontVec or ())], _front)))
+    except Exception as err:
+        log.warning(cgmGEN.logString_msg(_str_func, "camera query failed | {0}".format(err)))
+        return None
+    if _top not in ('y', 'z'):
+        log.debug(cgmGEN.logString_msg(_str_func, "top camera missing or ambiguous: {0}".format(_top)))
+        return None
+    _expect_front = 'z' if _top == 'y' else 'y'
+    if _front is not None and _front != _expect_front:
+        log.debug(cgmGEN.logString_msg(_str_func, "top={0} but front={1}; ambiguous".format(_top, _front)))
+        return None
+    return _top
+
 def sceneUp_switch():
     _str_func = 'sceneUp_switch'
     _current = sceneUp_get()
@@ -214,10 +287,18 @@ def sceneUp_switch():
         return None
     log.info(cgmGEN.logString_msg(_str_func, "Scene up: {0} -> {1}".format(_current, _target)))
     sceneUp_set(_target)
+    sceneUp_refresh_view()
+    return _target
+
+def sceneUp_refresh_view():
+    """View/camera fix after the scene up axis changed (does not change the axis itself).
+
+    Called after sceneUp_set by sceneUp_switch (menu Switch Up) and by Scene's
+    auto up-axis switch on file open (axis detected via sceneUp_detect_from_cameras).
+    """
     _restore_default_camera_home_commands()
     _reset_viewcube_home_state()
     mc.evalDeferred(_viewport_go_default_view, lp=True)
-    return _target
 
 def defaultTangents_get():
     _str_func = 'defaultTangents_get'
