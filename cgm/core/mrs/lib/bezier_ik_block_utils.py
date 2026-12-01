@@ -2156,19 +2156,6 @@ def rig_shapes_bezier_ik_subs(self, ml_fkShapes, ml_fkCastTargets, mHandleFactor
             [mObj.mNode for mObj in self.ml_bezierIKTrackCurves])
 
 
-def bezier_ik_block_twist_world_up_vectors(mBlock):
-    """Block ikSplineTwistUpStart/End enums → (v_start, v_end) for spline IK WU vectors."""
-    if not mBlock or not mBlock.hasAttr('ikSplineTwistUpStart'):
-        return None, None
-    _str_start = mBlock.getEnumValueString('ikSplineTwistUpStart')
-    _str_end = mBlock.getEnumValueString('ikSplineTwistUpEnd')
-    if not _str_start or not _str_end:
-        return None, None
-    return (
-        VALID.simpleAxis(_str_start).p_vector,
-        VALID.simpleAxis(_str_end).p_vector)
-
-
 def bezier_ik_wire_handle_twist_from_controls(
         mIKHandle,
         mTwistAddStart,
@@ -2221,6 +2208,9 @@ def bezier_ik_connect_spline_advanced_twist(
     Segment/Head: call after rig_frame bezier handle twist wiring (wire_driver_twist_from_mains=False).
     Limb roll sections: wire_driver_twist_from_mains=True is legacy kw only — no handle twist
     from section mains (world-up objects carry twist).
+
+    dWorldUpVector / dWorldUpVectorEnd default to the chain up axis
+    (d_orientation stringUp); v_worldUpStart / v_worldUpEnd override.
     """
     _str_func = 'bezier_ik_connect_spline_advanced_twist'
     if not mDriverCurve or not mIKHandle:
@@ -2230,19 +2220,20 @@ def bezier_ik_connect_spline_advanced_twist(
             _str_func, 'skip | missing world up start/end controls'))
         return
 
-    if v_worldUpStart is None and v_worldUpEnd is None and mBlock:
-        v_worldUpStart, v_worldUpEnd = bezier_ik_block_twist_world_up_vectors(mBlock)
-
     _d_orient = d_orientation or {}
     _str_fwd = _d_orient.get('stringAim') or '{0}+'.format(_d_orient.get('str', 'zyx')[0])
     _str_up = _d_orient.get('stringUp') or '{0}+'.format(_d_orient.get('str', 'zyx')[1])
     try:
         mFwd = VALID.simpleAxis(_str_fwd)
         mUp = VALID.simpleAxis(_str_up)
-        if v_worldUpStart is not None or v_worldUpEnd is not None:
-            log.info(cgmGEN.logString_msg(
-                _str_func,
-                'WU vectors start={0} end={1}'.format(v_worldUpStart, v_worldUpEnd)))
+        if v_worldUpStart is None:
+            v_worldUpStart = mUp.p_vector
+        if v_worldUpEnd is None:
+            v_worldUpEnd = mUp.p_vector
+        log.info(cgmGEN.logString_msg(
+            _str_func,
+            'fwd={0} up={1} | WU vectors start={2} end={3}'.format(
+                _str_fwd, _str_up, v_worldUpStart, v_worldUpEnd)))
         RIGDYN._apply_hair_spline_ik_advanced_twist(
             mIKHandle,
             mFwd,

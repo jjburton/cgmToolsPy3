@@ -323,8 +323,8 @@ d_attrsToMake = {'visMeasure':'bool',
                  'neckJoints':'int',
                  'ikSplineTwistEndConnect':'bool',
                  'ikSplineTwistAxis':'x:y:z',
-                 'ikSplineTwistUpStart':BLOCKSHARE._d_attrsTo_make['shapeDirection'],
-                 'ikSplineTwistUpEnd':BLOCKSHARE._d_attrsTo_make['shapeDirection'],
+                 'ikSplineTwistUpStart':BLOCKSHARE._d_attrsTo_make['shapeDirection'],  # kept for saved-block compatibility; unused, WU vectors follow the chain up axis
+                 'ikSplineTwistUpEnd':BLOCKSHARE._d_attrsTo_make['shapeDirection'],  # kept for saved-block compatibility; unused, WU vectors follow the chain up axis
                  'ikSplineExtendEnd':'bool',                 
                  'ikSplineAimEnd':'bool',
                  'ikSplineParentSegEnd':'bool',                 
@@ -384,8 +384,8 @@ d_defaultSettings = {'version':__version__,
                      'ikSplineBezierMode':'uniform',
                      'ikSplineTwistEndConnect':True,
                      'ikSplineTwistAxis':'z',
-                     'ikSplineTwistUpStart':'y+',
-                     'ikSplineTwistUpEnd':'z-',
+                     'ikSplineTwistUpStart':'y+',  # kept for saved-block compatibility; unused, WU vectors follow the chain up axis
+                     'ikSplineTwistUpEnd':'z-',  # kept for saved-block compatibility; unused, WU vectors follow the chain up axis
                      'ikSplineParentSegEnd':False,
                      'loftList':['wideUp','circle'],
                      'root_dynParentMode':'follow',
