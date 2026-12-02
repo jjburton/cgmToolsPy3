@@ -388,10 +388,7 @@ def proxyGeo_refresh(self):
 def _proxy_geo_duplicate_piece(mGeo, mBlock=None):
     """Duplicate one proxy geo piece without its child transforms (nested geo is its own msgList entry).
     When the block keeps its own materials, referenced shading is swapped for scene-local copies."""
-    mDup = mGeo.doDuplicate(po=False)
-    l_kids = mc.listRelatives(mDup.mNode, children=True, type='transform', fullPath=True) or []
-    if l_kids:
-        mc.delete(l_kids)
+    mDup = mGeo.doDuplicate(po=False, ic=False, children=False)#ic=False: don't keep the source's 'block' msg link
     if mBlock and BLOCKUTILS.block_proxy_skip_shader_assignment(mBlock):
         SHADERS.shadingEngines_localize([mDup.mNode])
     return mDup
@@ -465,6 +462,21 @@ def _proxy_geo_unlock_for_edit(mObj):
             except Exception:
                 pass
 
+def _proxy_geo_finish_piece(self, mProxy, mParent):
+    """Finish one proxy geo copy as a block-owned piece: validate as cgmObject, unlock override attrs,
+    color (cgm proxy shaders) or localize shading per block_proxy_skip_shader_assignment, parent under
+    mParent, append to proxyMeshGeo, rename *_proxyGeo. Shared by proxyGeo_add and blockDuplicate_post."""
+    mProxy = cgmMeta.validateObjArg(mProxy,'cgmObject',setClass=True)
+    _proxy_geo_unlock_for_edit(mProxy)
+    if not BLOCKUTILS.block_proxy_skip_shader_assignment(self):
+        CORERIG.colorControl(mProxy.mNode,self.UTILS.get_side(self),'main',transparent = True)
+    else:
+        SHADERS.shadingEngines_localize([mProxy.mNode])
+    mProxy.p_parent = mParent
+    self.msgList_append('proxyMeshGeo',mProxy,'block')
+    mProxy.rename("{0}_proxyGeo".format(mProxy.p_nameBase))
+    return mProxy
+
 def proxyGeo_add(self,arg = None):
     _str_func = 'proxyGeo_add'
     if not arg:
@@ -474,21 +486,10 @@ def proxyGeo_add(self,arg = None):
         return log.error("|{0}| add | Nothing selected and no arg offered ".format(self.p_nameShort))
     mProxyGeoGrp = proxyGeo_getGroup(self)
     ml_proxies = []
-    _side = self.UTILS.get_side(self)
-    
+
     for mObj in ml_stuff:
         mProxy = mObj.doDuplicate(po=False)
-        mProxy = cgmMeta.validateObjArg(mProxy,'cgmObject',setClass=True)
-        _proxy_geo_unlock_for_edit(mProxy)
-        ml_proxies.append(mProxy)
-        #TRANS.scale_to_boundingBox(mProxy.mNode,_bb_axisBox)
-        if not BLOCKUTILS.block_proxy_skip_shader_assignment(self):
-            CORERIG.colorControl(mProxy.mNode,_side,'main',transparent = True)
-        else:
-            SHADERS.shadingEngines_localize([mProxy.mNode])
-        mProxy.p_parent = mProxyGeoGrp
-        self.msgList_append('proxyMeshGeo',mProxy,'block')
-        mProxy.rename("{0}_proxyGeo".format(mProxy.p_nameBase))
+        ml_proxies.append(_proxy_geo_finish_piece(self,mProxy,mProxyGeoGrp))
 
 def proxyGeo_remove(self,arg = None):
     _str_func = 'proxyGeo_remove'
@@ -509,6 +510,62 @@ def proxyGeo_remove(self,arg = None):
             for mShape in mObj.getShapes(asMeta=1):
                 mShape.overrideEnabled = 0
                 
+def _proxy_geo_mirror_piece(mGeo):
+    """Reflect one proxy geo copy across the world YZ plane (x -> -x), the plane and origin
+    BLOCKUTILS.controls_mirror uses (reflectionVector (1,0,0)). Convention matches CORERIG.mirror_controlShape:
+    negative-scale group, unparent, freeze, so no negative scale is left behind. Poly normals flip only when
+    the freeze sees a negative scale (makeIdentity normal=2). Pivot moves to the reflected old pivot.
+    Leaves mGeo in the world; the caller reparents. nurbsSurface: reflected, normal direction not corrected."""
+    _node = mGeo.mNode
+    _piv = mc.xform(_node, q=True, ws=True, rp=True)
+    _grp = mc.group(em=True, world=True)
+    try:
+        mc.setAttr('{0}.scaleX'.format(_grp), -1)
+        _node = mc.parent(_node, _grp)[0]
+        _node = mc.parent(_node, world=True)[0]
+        mc.makeIdentity(_node, apply=True, translate=True, rotate=True, scale=True, normal=2)
+        TRANS.pivots_set(_node, [-_piv[0], _piv[1], _piv[2]])
+    finally:
+        mc.delete(_grp)
+    return mGeo
+
+def blockDuplicate_post(self, mSrc, mirror=False):
+    """Block duplicate / mirror hook (BLOCKUTILS.duplicate after blockDat_load; BLOCKUTILS.blockMirror_create
+    after controls_mirror). self is the NEW block, mSrc the source. Copies mSrc's added proxy geo (its
+    proxyMeshGeo pieces under the proxyGeo group, nesting kept) onto self. mirror=True reflects each copy
+    across world x=0, matching the controls mirror. blockDat does not carry scene geo and the new block's
+    form builds an empty group."""
+    _str_func = 'blockDuplicate_post'
+    mGroup = proxyGeo_getGroup(self)
+    ml_srcPieces = mSrc.msgList_get('proxyMeshGeo') or []
+    log.info("|{0}| >> src: [{1}] | new: [{2}] | mirror: {3} | src pieces: {4} | new proxyGeoGroup: {5}".format(
+        _str_func,mSrc.p_nameShort,self.p_nameShort,mirror,len(ml_srcPieces),
+        mGroup.p_nameShort if mGroup else None))
+    if not mGroup:
+        return log.warning("|{0}| >> [{1}] new block has no proxyGeoGroup (below form state). Proxy geo not copied.".format(
+            _str_func,self.p_nameShort))
+    l_srcGeo = [mObj.mNode for mObj in ml_srcPieces]
+    md_copyBySrc = {}#source piece .mNode -> its copy (source pieces aren't reparented here, so paths are stable)
+    ml_copies = []
+    ml_srcGroupGeo = proxyGeo_getGroupGeo(mSrc)#dag order: parents before children
+    log.info("|{0}| >> src mesh/nurbsSurface under its proxyGeoGroup: {1}".format(_str_func,len(ml_srcGroupGeo)))
+    for mGeo in ml_srcGroupGeo:
+        if mGeo.mNode not in l_srcGeo:
+            continue
+        mGeoParent = mGeo.getParent(asMeta=True)
+        mCopyParent = md_copyBySrc.get(mGeoParent.mNode) if mGeoParent else None#None when parent is the group
+        #No mBlock here: shading is handled once, in _proxy_geo_finish_piece
+        mCopy = _proxy_geo_duplicate_piece(mGeo)
+        if mirror:
+            _proxy_geo_unlock_for_edit(mCopy)
+            mCopy.p_parent = False#world first: the reflection is independent of the source parent chain
+            _proxy_geo_mirror_piece(mCopy)
+        md_copyBySrc[mGeo.mNode] = _proxy_geo_finish_piece(self, mCopy, mCopyParent or mGroup)
+        ml_copies.append(md_copyBySrc[mGeo.mNode])
+    log.info("|{0}| >> [{1}] copied {2} proxy geo piece(s) from [{3}]".format(
+        _str_func,self.p_nameShort,len(ml_copies),mSrc.p_nameShort))
+    return ml_copies
+
 def proxyGeo_replace(self,arg = None):
     _str_func = 'get_proxyGeoGroup'
     

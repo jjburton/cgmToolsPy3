@@ -1325,6 +1325,7 @@ class cgmNode(r9Meta.MetaClass):
 
         @Keyword arguments:
         breakMessagePlugsOut(bool) -- whether to break the outgoing message connections because Maya duplicates regardless of duplicate flags
+        children(bool) -- default True (unchanged). False: delete the duplicate's child transforms after duplicating (shapes stay), for a single-piece copy with parentOnly=False.
         """
         #parentOnly = True, inputConnections = True,
         if self.isComponent():
@@ -1332,6 +1333,7 @@ class cgmNode(r9Meta.MetaClass):
             raise ValueError("doDuplicate fail. Cannot duplicate component: '%s'"%self.getShortName())
 
         breakMessagePlugsOut = kws.pop('breakMessagePlugsOut',False) 
+        children = kws.pop('children',True)#consumed here, never passed to mc.duplicate
         _keys = list(kws.keys())
         if 'po' not in _keys and 'parentOnly' not in _keys:
             kws['parentOnly'] = True
@@ -1369,9 +1371,12 @@ class cgmNode(r9Meta.MetaClass):
                 if b_sourceLock:
                     mc.setAttr(str_plug,lock=False)
             if b_drivenLock:
-                mc.setAttr(_str_messageCombined,lock=False) 
+                mc.setAttr(_str_messageCombined,lock=False)
+        if not children and hasattr(i_obj,'getChildren'):#getChildren is cgmObject-only; plain cgmNode has no children
+            for mKid in i_obj.getChildren(asMeta=True) or []:
+                mKid.delete()
         return i_obj
-    
+
     def doOverrideColor(self,*a,**kws):
         """
         Sets the color of a shape or object via override. In Maya 2016, they introduced 

@@ -238,6 +238,33 @@ def _helper_baseline_pivot_object_space(shapeDirection='y+', heightBaseline=0):
     return _p
 
 
+_d_helperFaceName = {'x+': '+X end', 'x-': '-X end', 'y+': 'Top', 'y-': 'Bottom', 'z+': '+Z end', 'z-': '-Z end'}
+
+
+def helper_height_baseline_face_label(shapeDirection='y+', heightBaseline=0):
+    """Name of the helper face the block origin lands on, from the same pivot math the snap uses."""
+    _hb = helper_height_baseline_normalize(heightBaseline)
+    if not _hb:
+        return 'Center'
+    _sd = (shapeDirection or 'y+').lower()
+    _pivot = _helper_baseline_pivot_object_space(_sd, _hb)
+    _v = _pivot[_AXIS_BB_IDX[_sd[0]]]
+    return _d_helperFaceName['{0}{1}'.format(_sd[0], '+' if _v > 0 else '-')]
+
+
+def helper_ui_update_baseline_labels(self):
+    """Relabel the height-baseline radios (-1/0/+1) with the helper face for the current shapeDirection."""
+    _sd = helper_ui_shape_direction(self)
+    for _hb, _btn in (getattr(self, 'd_uiRB_heightBaseline', None) or {}).items():
+        _face = helper_height_baseline_face_label(_sd, _hb)
+        try:
+            _btn.setLabel('{0}: {1}'.format(_hb, _face))
+            _btn(edit=True, ann='Block origin lands on the helper {0} face/end for shapeDirection {1}.'.format(_face, _sd))
+        except Exception as err:
+            log.warning(cgmGEN.logString_msg(
+                'helper_ui_update_baseline_labels', 'baseline {0} relabel failed: {1}'.format(_hb, err)))
+
+
 def helper_block_size_from_helper(mHelper, shapeDirection='z+'):
     """Block baseSize in helper local XYZ (centered unit cube * scale).
 
@@ -585,13 +612,14 @@ def buildFrame_helpers(self,parent,changeCommand = ''):
     mUI.MelLabel(
         _row_heightBaseline,
         l='Height baseline',
-        ann='Pivot along block shapeDirection: -1 base, 0 center, +1 tip (e.g. y+/-1 = bottom Y; z-/-1 = +Z).',
+        ann='Where the block origin lands on the helper along shapeDirection. Button labels name the helper face for the current direction (e.g. y- / -1 = Top, y+ / -1 = Bottom).',
     )
     _row_heightBaseline.setStretchWidget(mUI.MelSeparator(_row_heightBaseline))
     uiRC_heightBaseline = mUI.MelRadioCollection()
     _on_heightBaseline = int(self.var_helperHeightBaseline.value)
+    self.d_uiRB_heightBaseline = {}
     for _hb in (-1, 0, 1):
-        uiRC_heightBaseline.createButton(
+        self.d_uiRB_heightBaseline[_hb] = uiRC_heightBaseline.createButton(
             _row_heightBaseline,
             label=str(_hb),
             sl=_on_heightBaseline == _hb,
@@ -600,6 +628,13 @@ def buildFrame_helpers(self,parent,changeCommand = ''):
         mUI.MelSpacer(_row_heightBaseline, w=2)
     mUI.MelSpacer(_row_heightBaseline, w=5)
     _row_heightBaseline.layout()
+
+    # shapeDirection menu is built before this frame (Builder); relabel now and on every change
+    helper_ui_update_baseline_labels(self)
+    _ui_shapeDirection = (getattr(self, 'd_uiAttrs', None) or {}).get('shapeDirection')
+    if _ui_shapeDirection:
+        # setChangeCB (not a raw cc flag) so MelOptionMenu.setValue(executeChangeCB=True) also fires it
+        _ui_shapeDirection.setChangeCB(cgmGEN.Callback(helper_ui_update_baseline_labels, self))
     
     #Raycast =============================================================================
     mc.setParent(_inside)

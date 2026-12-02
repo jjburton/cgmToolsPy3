@@ -11383,6 +11383,9 @@ d_controlDat_links = {
             'controlIKMid','leverIK','eyeLookAt','lookAt',
             'ikBase'],
     'root' : ['cog','rigRoot','limbRoot'],
+    # Replaces module_utils default (must keep handleJoints/controlSegMidIK). controlsSegmentBezier (mains+subs)
+    # is listed so mirror_verify's moduleSet rewire (controls_getDat) discovers bezier segment controls.
+    'segmentHandle' : ['handleJoints','controlSegMidIK','controlsSegmentBezier'],
 }
 
 def controller_getDat(self):

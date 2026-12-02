@@ -101,8 +101,10 @@ def uiFunc_vectorMeasureToField(self):
 
 #>>
 def buildTab_td(self,parent):
-    _column = mUI.MelScrollLayout(parent,useTemplate = 'cgmUITemplate')
-    
+    _scroll = mUI.MelScrollLayout(parent,useTemplate = 'cgmUITemplate')
+    #adj=True column = single stretching scroll child (frames + separators share one width); see Feature_CgmToolUI.md
+    _column = mUI.MelColumnLayout(_scroll,useTemplate = 'cgmUITemplate',adj=True)
+
     self.uiPopUpMenu_createShape = None
     self.uiPopUpMenu_color = None
     self.uiPopUpMenu_attr = None
@@ -135,10 +137,10 @@ def buildTab_td(self,parent):
 
     try:
         parent(edit = True,
-               af = [(_column,"top",0),
-                     (_column,"left",0),
-                     (_column,"right",0),
-                     (_column,"bottom",0)])
+               af = [(_scroll,"top",0),
+                     (_scroll,"left",0),
+                     (_scroll,"right",0),
+                     (_scroll,"bottom",0)])
     except:pass
     #>>>Shape Creation ====================================================================================
     mc.setParent(_column)
@@ -147,17 +149,22 @@ def buildTab_td(self,parent):
     #>>>Tools -------------------------------------------------------------------------------------  
     #self.buildRow_context(_column)                     
     
+    #Each section leaves Maya's default parent deep inside its last row/grid; reset before the parentless separators
     SNAPTOOLS.buildSection_snap(self,_column)
-    cgmUI.add_HeaderBreak()        
-    
-    SNAPTOOLS.buildSection_aim(self,_column)
+    mc.setParent(_column)
     cgmUI.add_HeaderBreak()
-    
+
+    SNAPTOOLS.buildSection_aim(self,_column)
+    mc.setParent(_column)
+    cgmUI.add_HeaderBreak()
+
     SNAPTOOLS.buildSection_advancedSnap(self,_column)
-    cgmUI.add_HeaderBreak()           
-    
+    mc.setParent(_column)
+    cgmUI.add_HeaderBreak()
+
     buildSection_rigging(self,_column)
-    cgmUI.add_SectionBreak()  
+    mc.setParent(_column)
+    cgmUI.add_SectionBreak()
     
     #buildSection_joint(self,_column)
     #cgmUI.add_SectionBreak()          
@@ -167,13 +174,16 @@ def buildTab_td(self,parent):
     
     
     buildSection_shape(self,_column)
-    cgmUI.add_SectionBreak()            
-    
+    mc.setParent(_column)
+    cgmUI.add_SectionBreak()
+
     buildSection_color(self,_column)
-    cgmUI.add_SectionBreak()  
-    
+    mc.setParent(_column)
+    cgmUI.add_SectionBreak()
+
     buildSection_rayCast(self,_column)
-    cgmUI.add_SectionBreak()      
+    mc.setParent(_column)
+    cgmUI.add_SectionBreak()
     
     buildSection_distance(self,_column)
     
@@ -397,7 +407,7 @@ class ui(cgmUI.cgmGUI):
 
         _MainForm = mUI.MelFormLayout(self,ut='cgmUITemplate')
         #self._uiDockContent = _MainForm
-        ui_tabs = mUI.MelTabLayout( _MainForm)
+        ui_tabs = mUI.MelTabLayout( _MainForm, childResizable=True)
         #uiTab_setup = mUI.MelFormLayout(ui_tabs,ut='cgmUITemplate')#mUI.MelColumnLayout(ui_tabs)
         self.uiTab_setup = ui_tabs
         uiTab_td = mUI.MelFormLayout(ui_tabs,ut='cgmUITemplate')
@@ -1549,12 +1559,13 @@ def buildSection_shape(self,parent):
     buildRow_colorControls(self,_shape_inside)
     
 def buildTab_anim(self,parent):
-    _column = mUI.MelScrollLayout(parent,useTemplate = 'cgmUITemplate') 
+    _scroll = mUI.MelScrollLayout(parent,useTemplate = 'cgmUITemplate')
+    _column = mUI.MelColumnLayout(_scroll,useTemplate = 'cgmUITemplate',adj=True)
     parent(edit = True,
-           af = [(_column,"top",0),
-                 (_column,"left",0),
-                 (_column,"right",0),                        
-                 (_column,"bottom",0)])    
+           af = [(_scroll,"top",0),
+                 (_scroll,"left",0),
+                 (_scroll,"right",0),
+                 (_scroll,"bottom",0)])
 
     #>>>Shape Creation ====================================================================================
     mc.setParent(_column)

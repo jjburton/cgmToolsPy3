@@ -4105,6 +4105,13 @@ def duplicate(self, uiPrompt = True):
         
         
         blockDat_load(mDup,redefine=True)
+
+        #Block module hook for scene data blockDat doesn't carry (e.g. handle added proxy geo)
+        _b_hook = _blockDat_hasBlockModuleFunc(mDup, 'blockDuplicate_post')
+        log.info("|{0}| >> blockDuplicate_post hook found: {1} | src: [{2}] | dup: [{3}]".format(
+            _str_func,_b_hook,self.p_nameShort,mDup.p_nameShort))
+        if _b_hook:
+            mDup.atBlockModule('blockDuplicate_post', self)
         #log.debug('here...')
         #blockDat_load(mDup)#...investigate why we need two...
         
@@ -4224,6 +4231,13 @@ def blockMirror_create(self, forceNew = False):
         
         blockDat_load(mMirror,useMirror=True,redefine=True)
         controls_mirror(self,mMirror)
+
+        #Block module hook for scene data blockDat doesn't carry (e.g. handle added proxy geo), reflected like the controls
+        _b_hook = _blockDat_hasBlockModuleFunc(mMirror, 'blockDuplicate_post')
+        log.info("|{0}| >> blockDuplicate_post hook found: {1} | src: [{2}] | mirror: [{3}]".format(
+            _str_func,_b_hook,self.p_nameShort,mMirror.p_nameShort))
+        if _b_hook:
+            mMirror.atBlockModule('blockDuplicate_post', self, mirror=True)
         return mMirror
     except Exception as err:cgmGEN.cgmException(Exception,err)
     
