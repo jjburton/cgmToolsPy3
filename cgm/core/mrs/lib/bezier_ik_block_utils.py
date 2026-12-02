@@ -944,8 +944,35 @@ def rig_shapes_bezier_main_ik_type(mMain, mHandleFactory):
     mHandleFactory.color(mMain.mNode, controlType='main')
 
 
+def rig_shapes_bezier_main_name_from_prerig(self, mMain, int_prerigIdx):
+    """
+    Name a start/end bezier main from the prerig start/end handle (block nameList_0 / nameList_-1).
+    Applies only when that nameList entry is set (same read as block_utils.prerigHandles_getNameDat);
+    empty entry -> return False and leave the main's existing name tags untouched.
+    int_prerigIdx: 0 = start (nameList_0), -1 = end (nameList_-1). Call before doName / type tagging.
+    """
+    mBlock = self.mBlock
+    l_nameAttrs = ATTR.datList_getAttrs(mBlock.mNode, 'nameList')
+    if not l_nameAttrs or not mBlock.getMayaAttr(l_nameAttrs[int_prerigIdx]):
+        return False
+    # Same call/count as segment.py prerig naming (default count = numControls); [node, attr] values resolve like nameHandles.
+    d_nameDat = mBlock.atUtils('prerigHandles_getNameDat', False)[int_prerigIdx]
+    for k in ('cgmName', 'cgmDirection', 'cgmPosition'):
+        v = d_nameDat.get(k)
+        if v is None:
+            continue
+        if isinstance(v, list):
+            v = ATTR.get(v[0], v[1])
+        mMain.doStore(k, v)
+    # Special start/end names carry no iterator; blank one copied from the fk/ik joint (same blanking as doStore('cgmDirection','') in block_utils).
+    if not d_nameDat.get('cgmIterator') and mMain.getMayaAttr('cgmIterator'):
+        mMain.doStore('cgmIterator', '')
+    return True
+
+
 def rig_shapes_bezier_ik_apply_from_fk(
-        self, ml_fkShapes, ml_fkCastTargets, mHandleFactory, skip_base_end=False):
+        self, ml_fkShapes, ml_fkCastTargets, mHandleFactory, skip_base_end=False,
+        use_prerig_names=False):
     """Bezier IK cube mains + ikBezier typing (segment / head rig_shapes)."""
     mRigNull = self.mRigNull
     mBlock = self.mBlock
@@ -975,12 +1002,16 @@ def rig_shapes_bezier_ik_apply_from_fk(
             if abs(idx) > len(ml_fkShapes):
                 idx = -1
             mSnapEnd = getattr(mBlock, 'ikEndHandle', None) or mControlIK
+            if use_prerig_names:
+                rig_shapes_bezier_main_name_from_prerig(self, mControlIK, -1)
             _shape_main(mControlIK, mSnapEnd, ml_fkShapes[idx])
 
         mControlIKBase = mRigNull.getMessageAsMeta('controlIKBase')
         if mControlIKBase:
             idx = min(int_seg_base, len(ml_fkShapes) - 1)
             mSnapStart = getattr(mBlock, 'ikStartHandle', None) or mControlIKBase
+            if use_prerig_names:
+                rig_shapes_bezier_main_name_from_prerig(self, mControlIKBase, 0)
             _shape_main(mControlIKBase, mSnapStart, ml_fkShapes[idx])
 
     for i, mHelper in enumerate(self.ml_ikMidControls):
@@ -1035,6 +1066,8 @@ def rig_shapes_bezier_segment_hips_chain_mains(
         mMain.doCopyNameTagsFromObject(
             m_name_src.mNode,
             ignore=['cgmType', 'cgmTypeModifier', 'cgmNameModifier', 'cgmAlias'])
+        rig_shapes_bezier_main_name_from_prerig(
+            self, mMain, 0 if m_snap.mNode == m_ik_start.mNode else -1)
         mMain.doStore('cgmNameModifier', 'bezierChain')
         if str_shape_mode == 'segmentHandle':
             rig_shapes_bezier_main_cube_cast_sized(

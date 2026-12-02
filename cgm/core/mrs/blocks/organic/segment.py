@@ -2987,7 +2987,8 @@ def rig_shapes(self):
                         skip_base_end=True)
                 elif str_segmentType == 'parent' or _b_shared_module_bezier:
                     BEZIERIKBLOCK.rig_shapes_bezier_ik_apply_from_fk(
-                        self, ml_fkShapes, ml_fkCastTargets, mHandleFactory)
+                        self, ml_fkShapes, ml_fkCastTargets, mHandleFactory,
+                        use_prerig_names=True)
                 if (_b_bezier_hips_chain
                         or str_segmentType == 'parent'
                         or _b_shared_module_bezier):
