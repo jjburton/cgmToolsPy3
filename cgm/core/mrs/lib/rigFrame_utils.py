@@ -940,7 +940,7 @@ def spline(self, ml_ikJoints = None,ml_ribbonIkHandles=None,mIKControl=None,
 def bezier(self, ml_ikJoints=None, mIKControl=None, mIKBaseControl=None,
            mPlug_masterScale=None, ikEndTwistConnect=True, mSettings=None,
            ml_bezierMainIK=None, ml_bezierSubsPerMain=None,
-           mTwistEndControl=None):
+           mTwistEndControl=None, mWorldUpEndControl=None):
     """
     Bezier IK driver + ikSplineSolver (IK.bezier_spline). Stretch uses bezier_spline_stretch later.
     """
@@ -1021,10 +1021,10 @@ def bezier(self, ml_ikJoints=None, mIKControl=None, mIKBaseControl=None,
 
         # Advanced twist WU — unchanged from pre–twist-add fix (bezier CV span / resolve list).
         mWorldUpStart = mIKBaseControl
-        mWorldUpEnd = mTwistEndControl or mIKControl
+        mWorldUpEnd = mWorldUpEndControl or mTwistEndControl or mIKControl
         if ml_bezierMainIK:
             mWorldUpStart = ml_bezierMainIK[0]
-            mWorldUpEnd = mTwistEndControl or ml_bezierMainIK[-1]
+            mWorldUpEnd = mWorldUpEndControl or mTwistEndControl or ml_bezierMainIK[-1]
 
         if ikEndTwistConnect and mTwistAddEnd and mTwistAddStart:
             BEZIERIKBLOCK.bezier_ik_wire_handle_twist_from_controls(

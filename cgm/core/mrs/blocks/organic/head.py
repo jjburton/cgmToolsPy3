@@ -4558,7 +4558,9 @@ def rig_frame(self):
                             mSettings=mSettings,
                             ml_bezierMainIK=ml_bezierMainIK,
                             ml_bezierSubsPerMain=ml_bezierSubsPerMain,
-                            mTwistEndControl=mTwistEndControl)
+                            mTwistEndControl=mTwistEndControl,
+                            # advanced twist end WU = neck-end bezier handle (controlIK), not headIK
+                            mWorldUpEndControl=mIKControl)
 
                         if mSettings.hasAttr('twistType'):
                             ATTR.set_default(mSettings.mNode, 'twistType', 1)
