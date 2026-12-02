@@ -759,8 +759,8 @@ d_attrsToMake = {'visMeasure':'bool',
                  'ikSplineAimEnd':'bool',
                  'ikSplineParentSegEnd':'bool',
                  'ikSplineTwistAxis':'x:y:z',
-                 'ikSplineTwistUpStart':BLOCKSHARE._d_attrsTo_make['shapeDirection'],  # kept for saved-block compatibility; unused, WU vectors follow the chain up axis
-                 'ikSplineTwistUpEnd':BLOCKSHARE._d_attrsTo_make['shapeDirection'],  # kept for saved-block compatibility; unused, WU vectors follow the chain up axis
+                 'ikSplineTwistUpStart':BLOCKSHARE._d_attrsTo_make['shapeDirection'],
+                 'ikSplineTwistUpEnd':BLOCKSHARE._d_attrsTo_make['shapeDirection'],
                  'ikEndShape':'cast:locator:cube',
                  'ikEndLever':'bool',
                  'ikBaseExtend':'bool',
@@ -804,8 +804,8 @@ d_defaultSettings = {'version':__version__,
                      'ribbonParam':'blend',
                      'settingsPlace':1,
                      'ikSplineTwistAxis':'z',
-                     'ikSplineTwistUpStart':'y+',  # kept for saved-block compatibility; unused, WU vectors follow the chain up axis
-                     'ikSplineTwistUpEnd':'y+',  # kept for saved-block compatibility; unused, WU vectors follow the chain up axis
+                     'ikSplineTwistUpStart':'y+',
+                     'ikSplineTwistUpEnd':'y+',
                      'loftSides': 10,
                      'loftSplit':1,
                      'loftDegree':'linear',

@@ -1578,15 +1578,8 @@ def _build_hair_chain_follow_spline(mGrp, mOutCrv, ml, ml_sim, name, fwdAxis=Non
     if advancedTwist:
         _n_base = len(ml_baseTargets) if ml_baseTargets else len(ml)
         _end_idx = max(0, min(_n_base - 1, len(ml_sim) - 1))
-        _v_worldUp = upAxis.p_vector
-        log.info(cgmGEN.logString_msg(
-            _str_func, 'fwd={0} up={1} | WU vectors start={2} end={3}'.format(
-                fwdAxis.p_string, upAxis.p_string, _v_worldUp, _v_worldUp)))
-        # WU vectors follow the chain up axis (sim joints inherit target orientation;
-        # crossAxis_get gives y+, z+ when aimed down y).
         _apply_hair_spline_ik_advanced_twist(
-            mIKHandle, fwdAxis, upAxis, ml_sim[0], ml_sim[_end_idx],
-            v_worldUpStart=_v_worldUp, v_worldUpEnd=_v_worldUp)
+            mIKHandle, fwdAxis, upAxis, ml_sim[0], ml_sim[_end_idx])
 
     ml_locs = []
     for i, mTarget in enumerate(ml):
