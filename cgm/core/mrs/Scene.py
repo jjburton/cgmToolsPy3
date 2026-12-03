@@ -1118,6 +1118,7 @@ example:
         """Immediate .ma/.mb files under *path* (loose scan for mixed-level UI)."""
         if not path or not os.path.isdir(path):
             return []
+        import cgm.core.lib.perforce as P4UTIL
         fileExtensions = ['mb', 'ma']
         _files = []
         for f in CGMOS.get_lsFromPath(path) or []:
@@ -1128,7 +1129,7 @@ example:
             if self.showAllFiles:
                 if f in ['meta']:
                     continue
-                if 'MRSbatch' in f:
+                if P4UTIL.is_scene_trash_file(f):
                     continue
                 _files.append(f)
             elif os.path.splitext(f)[-1].lower()[1:] in fileExtensions:
@@ -4505,7 +4506,7 @@ example:
     def LoadSubTypeList(self, *args):
         _str_func = 'LoadSubTypeList'
         log.debug(log_start(_str_func))
-
+        import cgm.core.lib.perforce as P4UTIL
 
         #if not self.hasSub:
         #    self.LoadVersionList()
@@ -4534,12 +4535,7 @@ example:
                         animDir = os.path.normpath(os.path.join(charDir, d))
                         if d.lower() in self.l_dirMask:
                             continue
-                        _break = False
-                        for chk in ['MRSbatch']:
-                            if chk in d:
-                                _break = True
-                                break
-                        if _break:
+                        if P4UTIL.is_scene_trash_file(d):
                             continue
 
                         if os.path.isdir(animDir):
@@ -4679,6 +4675,7 @@ example:
     def LoadVersionList(self, selectValue = None, *args):
         _str_func = 'LoadVersionList'
         log.debug(log_start(_str_func))
+        import cgm.core.lib.perforce as P4UTIL
         searchList = self.versionList
 
         if not self.subTypes:#...if we have 
@@ -4742,13 +4739,7 @@ example:
                 if self.showAllFiles:
                     if f in ['meta']:
                         continue
-                    for chk in ['MRSbatch']:
-                        _break = False
-                        if chk in f:
-                            _break = True
-                            continue
-
-                    if _break:
+                    if P4UTIL.is_scene_trash_file(f):
                         continue
 
                     anims.append(f)
@@ -6592,6 +6583,9 @@ example:
             if len(_action_lines) > 10:
                 _summary += '\n... (+{0} more, see Script Editor)'.format(len(_action_lines) - 10)
 
+        _skipped_trash = _res.get('skipped_trash') or []
+        if _skipped_trash:
+            _summary += '\nSkipped (trash, never added): {0}'.format(len(_skipped_trash))
         _msg = (
             'Reconcile directory and all files below?\n\n{0}\n\n'
             '{1}\n\n'
@@ -6607,9 +6601,10 @@ example:
         )
         if _result != 'Reconcile':
             return
-        self._defer_ui(self._uiFunc_p4_reconcile_directory_run, _path, list_key)
+        self._defer_ui(
+            self._uiFunc_p4_reconcile_directory_run, _path, list_key, list(_res.get('file_paths') or []))
 
-    def _scene_p4_reconcile_run(self, path, preview, user, client):
+    def _scene_p4_reconcile_run(self, path, preview, user, client, file_paths=None):
         """Run P4UTIL.reconcile_directory under a progress bar (try/finally). Not cancellable mid-call."""
         import cgm.core.lib.perforce as P4UTIL
         _label = 'P4 Reconcile preview' if preview else 'P4 Reconcile'
@@ -6621,18 +6616,22 @@ example:
             pass
         try:
             return P4UTIL.reconcile_directory(
-                path, preview=preview, changelist=None, p4_user=user, p4_client=client)
+                path, preview=preview, changelist=None, p4_user=user, p4_client=client,
+                file_paths=file_paths)
         finally:
             self._scene_list_progress_end(_progress_bar)
 
-    def _uiFunc_p4_reconcile_directory_run(self, path, list_key=None):
+    def _uiFunc_p4_reconcile_directory_run(self, path, list_key=None, file_paths=None):
+        """Apply reconcile to exactly the file_paths the user confirmed in the preview dialog."""
         _path = os.path.normpath(path) if path else None
         if not _path or not os.path.isdir(_path):
             return
         _user, _client = self._scene_p4_connection()
         if not _user or not _client:
             return log.warning('P4 Reconcile: set user/client in cgmP4')
-        _res = self._scene_p4_reconcile_run(_path, False, _user, _client)
+        if not file_paths:
+            return log.info('P4 Reconcile: no confirmed files to apply — {0}'.format(_path))
+        _res = self._scene_p4_reconcile_run(_path, False, _user, _client, file_paths=file_paths)
         if not _res.get('ok'):
             return log.error('P4 Reconcile failed: {0} | {1}'.format(
                 _path, _res.get('stderr') or 'unknown'))

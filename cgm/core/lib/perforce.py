@@ -3620,62 +3620,156 @@ def _reconcile_action_counts(lines):
     return _counts
 
 
-def reconcile_directory(dir_path, preview=False, changelist=None, p4_user=None, p4_client=None,
-                        force=False):
-    """
-    p4 reconcile -a -e -d <dir>/... — add untracked, open edited, mark deleted files.
+_RECONCILE_LINE_RE = re.compile(r'^(?P<path>.+?)#(?:\d+|none)\s+-\s+(?P<rest>.*)$')
+_RECONCILE_BATCH_SIZE = 200
 
-    preview: pass -n (no changes made; lines describe what would happen).
-    changelist: None = default changelist (same convention as edit / add).
-    Returns the _write_result dict plus 'counts' ({'add','edit','delete'}) and 'target'.
+
+def _p4_escape_filespec(disk_path):
+    """Escape p4 wildcard / revision characters in a literal file path (% first)."""
+    _s = str(disk_path)
+    for _ch, _code in (('%', '%25'), ('@', '%40'), ('#', '%23'), ('*', '%2A')):
+        _s = _s.replace(_ch, _code)
+    return _s
+
+
+def _reconcile_line_disk_path(line, p4_user=None, p4_client=None):
+    """Local disk path for one p4 reconcile output line, or None when it cannot be parsed."""
+    _m = _RECONCILE_LINE_RE.match((line or '').strip())
+    if not _m:
+        return None
+    _path = _m.group('path').strip()
+    if _path.startswith('//'):
+        # Depot path on the left: map via p4 where (same helper Scene revert uses).
+        _local = resolve_client_disk_path(_path, p4_user=p4_user, p4_client=p4_client)
+        return _local if _local and not str(_local).startswith('//') else None
+    return os.path.normpath(_path)
+
+
+def reconcile_directory(dir_path, preview=False, changelist=None, p4_user=None, p4_client=None,
+                        force=False, file_paths=None):
     """
+    p4 reconcile -a -e -d under dir_path — add untracked, open edited, mark deleted files.
+
+    Scene trash files (is_scene_trash_file: *_MRSbatch.py, *_batch.py, Maya temp) are always
+    excluded. The directory is previewed (-n) first; apply runs only on the remaining explicit
+    file paths, so trash is never opened.
+
+    preview: pass -n (no changes made). Result carries 'file_paths' (local paths to apply)
+        and 'skipped_trash'.
+    file_paths: apply exactly this list (from a confirmed preview) and skip the re-preview.
+    changelist: None = default changelist (same convention as edit / add).
+    Returns the _write_result dict plus 'counts' ({'add','edit','delete'}), 'target',
+    'action_lines', 'no_work', 'skipped_trash', 'file_paths'.
+    """
+    _empty = _reconcile_action_counts([])
     _dir = _normalize_disk_path(dir_path)
     if not _dir:
         return {'ok': False, 'action': 'reconcile', 'path': dir_path, 'stderr': 'path is empty',
-                'lines': [], 'counts': _reconcile_action_counts([])}
+                'lines': [], 'counts': _empty}
     if not os.path.isdir(_dir):
         return {'ok': False, 'action': 'reconcile', 'path': _dir, 'stderr': 'not a directory',
-                'lines': [], 'counts': _reconcile_action_counts([])}
+                'lines': [], 'counts': _empty}
 
     _user, _client, _err = _require_connection(p4_user, p4_client)
     if _err:
         return {'ok': False, 'action': 'reconcile', 'path': _dir, 'stderr': _err,
-                'lines': [], 'counts': _reconcile_action_counts([])}
+                'lines': [], 'counts': _empty}
     if not is_available(force=force, p4_user=_user, p4_client=_client):
         return {'ok': False, 'action': 'reconcile', 'path': _dir, 'stderr': 'p4 info failed',
-                'lines': [], 'counts': _reconcile_action_counts([])}
+                'lines': [], 'counts': _empty}
 
     _target = _fstat_target_recursive(_dir)
-    _args = ['reconcile']
-    if preview:
-        _args.append('-n')
-    _args.extend(['-a', '-e', '-d'])
-    if changelist is not None and not preview:
-        _args.extend(['-c', str(changelist)])
-    _args.append(_target)
+    _skipped = []
+    _kept_paths = []
 
-    log.debug('p4 reconcile | {0}'.format(' '.join(_args)))
-    _res = _p4run(*_args, p4_user=_user, p4_client=_client, ztag=False)
-    # p4 reconcile reports "no file(s) to reconcile." on stderr/lines with exit 0 or 1.
-    _lines = _res.get('lines') or []
-    _no_work = any('no file(s) to reconcile' in l.lower() for l in _lines) or \
-        'no file(s) to reconcile' in (_res.get('stderr') or '').lower()
-    _out = _write_result('reconcile', _dir, _res)
-    if _no_work and not any(l.lower().startswith('error:') and 'no file(s)' not in l.lower() for l in _lines):
-        _out['ok'] = True
-        _out['stderr'] = ''
-    # Non-error output lines other than the "no file(s)" notice = files p4 reported on.
-    _out['action_lines'] = [
-        l for l in _lines
+    if file_paths is None:
+        _args = ['reconcile', '-n', '-a', '-e', '-d', _target]
+        log.debug('p4 reconcile | {0}'.format(' '.join(_args)))
+        _res = _p4run(*_args, p4_user=_user, p4_client=_client, ztag=False)
+        _lines = _res.get('lines') or []
+        _no_work = any('no file(s) to reconcile' in l.lower() for l in _lines) or \
+            'no file(s) to reconcile' in (_res.get('stderr') or '').lower()
+        _out = _write_result('reconcile', _dir, _res)
+        if _no_work and not any(l.lower().startswith('error:') and 'no file(s)' not in l.lower() for l in _lines):
+            _out['ok'] = True
+            _out['stderr'] = ''
+        _kept_lines = []
+        for _l in _lines:
+            if not _l.strip() or _l.lower().startswith('error:') or 'no file(s) to reconcile' in _l.lower():
+                continue
+            _m = _RECONCILE_LINE_RE.match(_l.strip())
+            if _m and is_scene_trash_file(_m.group('path')):
+                _skipped.append(_l)
+                continue
+            _local = _reconcile_line_disk_path(_l, p4_user=_user, p4_client=_client)
+            if _local and is_scene_trash_file(_local):
+                _skipped.append(_l)
+                continue
+            _kept_lines.append(_l)
+            if _local:
+                _kept_paths.append(_local)
+            else:
+                log.warning('P4 reconcile: could not map preview line to a disk path (not applied): {0}'.format(_l))
+        if _skipped:
+            log.info('P4 reconcile: skipped {0} Scene trash file(s), never added'.format(len(_skipped)))
+            for _l in _skipped:
+                log.debug('P4 reconcile skipped (trash) | {0}'.format(_l))
+        _out['lines'] = _kept_lines
+        _out['action_lines'] = _kept_lines
+        _out['no_work'] = not _kept_lines
+        _out['target'] = _target
+        _out['preview'] = True
+        _out['counts'] = _reconcile_action_counts(_kept_lines)
+        _out['skipped_trash'] = _skipped
+        _out['file_paths'] = _kept_paths
+        if preview:
+            return _out
+        if not _out['ok'] or _out['no_work']:
+            _out['preview'] = False
+            return _out
+    else:
+        for _p in file_paths:
+            _np = _normalize_disk_path(_p)
+            if not _np:
+                continue
+            if is_scene_trash_file(_np):
+                _skipped.append(_np)
+            else:
+                _kept_paths.append(_np)
+        if _skipped:
+            log.info('P4 reconcile: dropped {0} Scene trash path(s) from explicit list'.format(len(_skipped)))
+
+    if not _kept_paths:
+        return {'ok': True, 'action': 'reconcile', 'path': _dir, 'stderr': '', 'lines': [],
+                'action_lines': [], 'no_work': True, 'target': _target, 'preview': False,
+                'counts': _empty, 'skipped_trash': _skipped, 'file_paths': []}
+
+    _ok = True
+    _stderr = ''
+    _all_lines = []
+    for _i in range(0, len(_kept_paths), _RECONCILE_BATCH_SIZE):
+        _batch = _kept_paths[_i:_i + _RECONCILE_BATCH_SIZE]
+        _args = ['reconcile', '-a', '-e', '-d']
+        if changelist is not None:
+            _args.extend(['-c', str(changelist)])
+        _args.extend(_p4_escape_filespec(_p) for _p in _batch)
+        log.debug('p4 reconcile | {0} file(s), batch {1}'.format(len(_batch), _i // _RECONCILE_BATCH_SIZE + 1))
+        _res = _p4run(*_args, p4_user=_user, p4_client=_client, ztag=False)
+        _all_lines.extend(_res.get('lines') or [])
+        if not _res.get('ok'):
+            _ok = False
+            _stderr = _stderr or _res.get('stderr') or 'p4 reconcile failed'
+    _action_lines = [
+        l for l in _all_lines
         if l.strip() and not l.lower().startswith('error:') and 'no file(s) to reconcile' not in l.lower()]
-    _out['no_work'] = bool(_no_work or not _out['action_lines'])
-    _out['target'] = _target
-    _out['preview'] = bool(preview)
-    _out['counts'] = _reconcile_action_counts(_lines)
+    _out = {'ok': _ok, 'action': 'reconcile', 'path': _dir, 'stderr': _stderr, 'lines': _all_lines,
+            'action_lines': _action_lines, 'no_work': not _action_lines, 'target': _target,
+            'preview': False, 'counts': _reconcile_action_counts(_all_lines),
+            'skipped_trash': _skipped, 'file_paths': _kept_paths}
 
-    if _out['ok'] and not preview:
-        invalidate_fstat_directory(_dir, p4_user=_user, p4_client=_client)
-        flush_unknown_cache_root(_dir, p4_user=_user, p4_client=_client)
+    # Files may be opened even on partial failure: refresh caches.
+    invalidate_fstat_directory(_dir, p4_user=_user, p4_client=_client)
+    flush_unknown_cache_root(_dir, p4_user=_user, p4_client=_client)
     return _out
 
 
