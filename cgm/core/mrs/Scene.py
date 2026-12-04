@@ -6197,11 +6197,32 @@ example:
         """Export with starting directory matching sets/subtype column (no-hasSub layout)."""
         self.ExportSelection(mode='sets')
 
+    def _popup_pmc_guard(self, label, func, *args):
+        """Run a postMenuCommand build; log and swallow errors so a bad build never raises into Maya's menu post.
+
+        Python try/except cannot catch a native crash; this only guards Python-level failures.
+        """
+        try:
+            return func(*args)
+        except Exception as err:
+            import traceback
+            log.error(log_msg(label, 'popup build failed | {0}'.format(err)))
+            log.error(traceback.format_exc())
+            return None
+
     def UpdateAssetTSLPopup(self, *args):
+        return self._popup_pmc_guard('UpdateAssetTSLPopup', self._UpdateAssetTSLPopup_build, *args)
+
+    def _UpdateAssetTSLPopup_build(self, *args):
         ''''''
         _str_func = 'UpdateAssetTSLPopup'
         log.debug(_str_func)
 
+        try:
+            len(self.assetTSLpum)  # numberOfItems query raises if the popup is gone; mc.popupMenu(exists=True) and wrapper .exists() (cmd.control) both false-negative here
+        except Exception:
+            log.warning(log_msg(_str_func, 'asset popup no longer exists; skipping build'))
+            return
         self.assetTSLpum.clear()
 
         renameAssetMB = mUI.MelMenuItem(self.assetTSLpum, label="Rename Asset", command= partial(self.rename_below,'asset') )
@@ -6211,10 +6232,9 @@ example:
         openInExplorerMB = mUI.MelMenuItem(self.assetTSLpum, label="Open In Explorer", command=self.OpenAssetDirectory )
         openMayaFileHereMB = mUI.MelMenuItem(self.assetTSLpum, label="Open In Maya", command=lambda *a:self.uiPath_mayaOpen( os.path.join(self.path_dir_category, self.selectedAsset) ))
 
-        for item in self.assetRigMenuItemList:
-            mc.deleteUI(item, menuItem=True)
-        for item in self.assetReferenceRigMenuItemList:
-            mc.deleteUI(item, menuItem=True)
+        for item in self.assetRigMenuItemList + self.assetReferenceRigMenuItemList:
+            if mc.menuItem(item, exists=True):
+                mc.deleteUI(item, menuItem=True)
 
         self.assetRigMenuItemList = []
         self.assetReferenceRigMenuItemList = []
@@ -7484,28 +7504,29 @@ example:
         scrollList = searchableList['scrollList']
         setattr(self, popupAttr, None)
 
-        def _popupPmc(*a):
+        def _popupPmc_build(*a):
+            # Never delete/recreate a healthy popup here or from a deferred call (idle can fire while the
+            # QMenu is still open: use-after-free). Only a dead/empty popup is rebuilt, deferred.
             _items, _auto = self._ensure_file_list_popup_selection(scrollList, selCommand=False)
-            if _auto and listSelectFunc:
-                listSelectFunc()
-                _items = scrollList.getSelectedItems() or _items
             pum = getattr(self, popupAttr, None)
-            if not pum or not _items:
-                pum = self._rebuildFileListPopup(
-                    scrollList, popupAttr, buildPopupFunc, list_key,
-                    sendToProjectAttr=sendToProjectAttr)
-            else:
-                try:
-                    if len(pum) == 0:
-                        pum = self._rebuildFileListPopup(
-                            scrollList, popupAttr, buildPopupFunc, list_key,
-                            sendToProjectAttr=sendToProjectAttr)
-                except Exception:
-                    pum = self._rebuildFileListPopup(
-                        scrollList, popupAttr, buildPopupFunc, list_key,
-                        sendToProjectAttr=sendToProjectAttr)
-            # Do not rebuild the popup here (crashes Maya on menu click). Toggle Send To Build only.
-            if _items and len(_items) <= 1:
+            _dead = False
+            try:
+                _dead = (not pum) or len(pum) == 0  # len queries numberOfItems (raises if dead); mc.popupMenu(exists=True) false-negatives here
+            except Exception:
+                _dead = True
+            if _dead:
+                log.warning(log_msg('fileListPopupPmc|{0}'.format(popupAttr),
+                                    'popup missing/dead/empty at post; deferring rebuild'))
+                self._defer_ui(self._rebuildFileListPopup, scrollList, popupAttr, buildPopupFunc, list_key,
+                               sendToProjectAttr)
+                return
+            if not _items:
+                return
+            if _auto and listSelectFunc:
+                # Sole row was implied, not user-selected: defer listSelectFunc only (it does not touch the
+                # popup). Popup labels catch up on the next real selection change (one-post stale label).
+                self._defer_ui(listSelectFunc)
+            if len(_items) <= 1:
                 self._refresh_send_to_build_for_list_key(scrollList, list_key)
             if sendToProjectAttr and len(_items) <= 1:
                 _sendMenu = getattr(self, sendToProjectAttr, None)
@@ -7515,6 +7536,9 @@ example:
                             self.UpdateVersionTSLPopup(_sendMenu)
                     except Exception:
                         pass
+
+        def _popupPmc(*a):
+            return self._popup_pmc_guard('fileListPopupPmc|{0}'.format(popupAttr), _popupPmc_build, *a)
 
         self._d_fileListPopupPmc[popupAttr] = _popupPmc
 
