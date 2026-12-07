@@ -6045,6 +6045,10 @@ example:
         else:
             log.info( "Version file doesn't exist" )
     def file_replace(self, *args):
+        # Menu command: defer so confirmDialog, save and list refresh run after the popup menu closes.
+        self._defer_ui(self._file_replace_run, *args)
+
+    def _file_replace_run(self, *args):
         filePath = self.versionFile
         if self.versionFile and os.path.exists(self.versionFile):
             result = mc.confirmDialog(title='Confirm',
@@ -6225,12 +6229,12 @@ example:
             return
         self.assetTSLpum.clear()
 
-        renameAssetMB = mUI.MelMenuItem(self.assetTSLpum, label="Rename Asset", command= partial(self.rename_below,'asset') )
+        renameAssetMB = mUI.MelMenuItem(self.assetTSLpum, label="Rename Asset", command=lambda *a: self._defer_ui(self.rename_below, 'asset') )
         self._append_get_path_menu_item(self.assetTSLpum, 'asset')
         mUI.MelMenuItem(self.assetTSLpum, label="Duplicate Structure", command=self.DuplicateAssetStructure,en=1)
 
         openInExplorerMB = mUI.MelMenuItem(self.assetTSLpum, label="Open In Explorer", command=self.OpenAssetDirectory )
-        openMayaFileHereMB = mUI.MelMenuItem(self.assetTSLpum, label="Open In Maya", command=lambda *a:self.uiPath_mayaOpen( os.path.join(self.path_dir_category, self.selectedAsset) ))
+        openMayaFileHereMB = mUI.MelMenuItem(self.assetTSLpum, label="Open In Maya", command=lambda *a: self._defer_ui(self.uiPath_mayaOpen, os.path.join(self.path_dir_category, self.selectedAsset)))  # path evaluated at click, open deferred so menu closes first
 
         for item in self.assetRigMenuItemList + self.assetReferenceRigMenuItemList:
             if mc.menuItem(item, exists=True):
@@ -7567,7 +7571,7 @@ example:
         self._append_get_path_menu_item(pum, 'sets')
 
         self.ml_dirOptions_set = []
-        self.ml_dirOptions_set.append(mUI.MelMenuItem(pum, label="Rename Set", command=partial(self.rename_below, 'set')))
+        self.ml_dirOptions_set.append(mUI.MelMenuItem(pum, label="Rename Set", command=lambda *a: self._defer_ui(self.rename_below, 'set')))
 
         self.ml_fileOptions_set = []
         self.ml_fileOptions_set.append(mUI.MelMenuItem(pum, label="Reference",
@@ -7603,8 +7607,8 @@ example:
             pum, self.ml_p4_options_dir_set, partial(self.uiFunc_p4_sync_directory, 'sets'),
             reconcile_callback=partial(self.uiFunc_p4_reconcile_directory, 'sets'))
         mUI.MelMenuItem(pum, label="Explorer", command=self.OpenSubTypeDirectory)
-        mUI.MelMenuItem(pum, ann="Open Maya file", c=lambda *a: self.uiPath_mayaOpen_subType(), label='Open Maya here')
-        mUI.MelMenuItem(pum, ann="Save Maya file", c=lambda *a: self.uiPath_mayaSaveTo_sets(), label='Save Maya here')
+        mUI.MelMenuItem(pum, ann="Open Maya file", c=lambda *a: self._defer_ui(self.uiPath_mayaOpen_subType), label='Open Maya here')
+        mUI.MelMenuItem(pum, ann="Save Maya file", c=lambda *a: self._defer_ui(self.uiPath_mayaSaveTo_sets), label='Save Maya here')
         mUI.MelMenuItem(pum, label="Refresh", command=lambda *a: self._defer_ui(self._refreshSubTypeList))
         mUI.MelMenuItemDiv(pum)
         mUI.MelMenuItem(pum, label="Delete",
@@ -7625,7 +7629,7 @@ example:
         self._append_get_path_menu_item(pum, 'variation')
 
         self.ml_dirOptions_variant = []
-        self.ml_dirOptions_variant.append(mUI.MelMenuItem(pum, label="Rename Variant", command=partial(self.rename_below, 'variant')))
+        self.ml_dirOptions_variant.append(mUI.MelMenuItem(pum, label="Rename Variant", command=lambda *a: self._defer_ui(self.rename_below, 'variant')))
 
         self.ml_fileOptions_variant = []
         self.ml_fileOptions_variant.append(mUI.MelMenuItem(pum, label="Reference File",
@@ -7655,8 +7659,8 @@ example:
             pum, self.ml_p4_options_dir_variant, partial(self.uiFunc_p4_sync_directory, 'variation'),
             reconcile_callback=partial(self.uiFunc_p4_reconcile_directory, 'variation'))
         mUI.MelMenuItem(pum, label="Explorer", command=self.OpenVariationDirectory)
-        mUI.MelMenuItem(pum, ann="Open Maya file", c=lambda *a: self.uiPath_mayaOpen_variant(), label='Open Maya here')
-        mUI.MelMenuItem(pum, ann="Save Maya file", c=lambda *a: self.uiPath_mayaSaveTo_variant(), label='Save Maya here')
+        mUI.MelMenuItem(pum, ann="Open Maya file", c=lambda *a: self._defer_ui(self.uiPath_mayaOpen_variant), label='Open Maya here')
+        mUI.MelMenuItem(pum, ann="Save Maya file", c=lambda *a: self._defer_ui(self.uiPath_mayaSaveTo_variant), label='Save Maya here')
         mUI.MelMenuItem(pum, label="Refresh", command=lambda *a: self._defer_ui(self._refreshVariationList))
         mUI.MelMenuItemDiv(pum)
         mUI.MelMenuItem(pum, label="Delete",
@@ -7702,7 +7706,7 @@ example:
             enabled=True,
             reconcile_callback=self.uiFunc_p4_reconcile_version_directory)
         mUI.MelMenuItem(pum, label="Explorer", command=self.OpenVersionDirectory)
-        mUI.MelMenuItem(pum, ann="Save Maya file", c=lambda *a: self.uiPath_mayaSaveTo_version(), label='Save Maya here')
+        mUI.MelMenuItem(pum, ann="Save Maya file", c=lambda *a: self._defer_ui(self.uiPath_mayaSaveTo_version), label='Save Maya here')
         mUI.MelMenuItem(pum, label="Refresh", command=lambda *a: self._defer_ui(self._refreshVersionList))
         mUI.MelMenuItemDiv(pum)
         mUI.MelMenuItem(pum, label="Delete",
@@ -7738,7 +7742,7 @@ example:
                 continue
 
             item = mUI.MelMenuItem( mMenu, l=name if project_names.count(name) == 1 else '%s {%i}' % (name,project_names.count(name)-1),
-                                    c = partial(self.SendVersionFileToProject,{'filename':asset,'project':p}))
+                                    c = partial(self._defer_ui, self.SendVersionFileToProject,{'filename':asset,'project':p}))
             self.d_subPops[mMenu].append(item)
             #mMenu.append(item)
 
