@@ -397,7 +397,25 @@ def uiFunc_helpers_select(self):
     mc.select(_sel, r=True)
     log.info("|{0}| >> Selected {1} helper(s)".format(_str_func, len(_sel)))
 
-        
+def uiFunc_helpers_resize(self):
+    """Set registered helper scale back to the UI base size X/Y/Z (same value createBlockHelper applies)."""
+    _str_func = 'uiFunc_helpers_resize'
+    helpers_ensure_mDag(self)
+    ml_helpers = helpers_msglist_get(self.mDag)
+    _baseSize = [self.uifloat_baseSizeX.getValue() or 1,
+                 self.uifloat_baseSizeY.getValue() or 1,
+                 self.uifloat_baseSizeZ.getValue() or 1]
+    log.info("|{0}| >> helpers: {1} | baseSize: {2}".format(
+        _str_func, [m.p_nameShort for m in ml_helpers], _baseSize))
+    if not ml_helpers:
+        return log.warning("|{0}| >> No helpers registered; nothing to resize".format(_str_func))
+    for mHelper in ml_helpers:
+        mHelper.scale = _baseSize
+    self.ml_helpers = ml_helpers
+    helpers_ui_update_registered(self, syncFromDag=False)
+    log.info("|{0}| >> Resized {1} helper(s) to {2}".format(_str_func, len(ml_helpers), _baseSize))
+
+
 def uiFunc_helper_initialize(self):
     _str_func = 'uiFunc_helper_initialize[{0}]'.format(self.__class__.TOOLNAME)
     log.info("|{0}| >>...".format(_str_func))
@@ -542,12 +560,24 @@ def buildFrame_helpers(self,parent,changeCommand = ''):
         ann='Block placement helpers on mrsHelpers (msgList).',
     )
     _row_status.setStretchWidget(self.uiTF_helpersRegistered)
-    mUI.MelButton(
+    mUI.MelIconButton(
         _row_status,
-        label='Refresh',
         ut='cgmUITemplate',
+        style='iconOnly',
+        l='',
+        image=os.path.join(cgmUI._path_imageFolder, 'refresh.png'),
+        w=25,
+        h=25,
+        bgc=cgmUI.guiButtonColor,
         ann='Re-read registered helpers from mrsHelpers',
         c=cgmGEN.Callback(helpers_ui_update_registered, self, True),
+    )
+    mUI.MelButton(
+        _row_status,
+        label='Resize',
+        ut='cgmUITemplate',
+        ann='Resize registered helper(s) to the base size X/Y/Z fields (scale).',
+        c=cgmGEN.Callback(uiFunc_helpers_resize, self),
     )
     _select_en = bool(self.ml_helpers)
     self.mButton_helpersSelect = mUI.MelButton(
