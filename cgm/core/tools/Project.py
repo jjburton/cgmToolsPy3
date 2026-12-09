@@ -967,6 +967,65 @@ def uiProject_p4_sync_directory_path(self, path, list_key='content'):
         uiProject_p4_sync_directory_run, self, _path, list_key))
 
 
+def uiProject_p4_sync_clobber_resolve(self, clobbered, p4_user, p4_client, list_key=None):
+    """
+    Offer Open for Edit / Force Sync / Skip for writable files p4 sync would not clobber (noclobber).
+
+    Shared by Scene and Project directory/file sync. Returns the chosen button label.
+    """
+    import cgm.core.lib.perforce as P4UTIL
+    _files = list(clobbered or [])
+    if not _files:
+        return 'Skip'
+    log.warning('P4 Sync clobber: {0} writable file(s) not synced | {1}'.format(
+        len(_files), ' | '.join(_files[:10])))
+    _shown = '\n'.join(_files[:15])
+    if len(_files) > 15:
+        _shown += '\n... and {0} more'.format(len(_files) - 15)
+    _choice = mc.confirmDialog(
+        title='Writable files not synced',
+        message=(
+            '{0} local file(s) are writable but not opened in Perforce, so Get Latest '
+            'skipped them:\n\n{1}\n\n'
+            'Open for Edit: keeps your local content.\n'
+            'Force Sync: DISCARDS local changes to these files and overwrites them '
+            'with the head revision.'.format(len(_files), _shown)),
+        button=['Open for Edit (keep local)', 'Force Sync (overwrite local)', 'Skip'],
+        defaultButton='Skip',
+        cancelButton='Skip',
+        dismissString='Skip',
+    )
+    log.info('P4 Sync clobber choice: {0} | {1} file(s)'.format(_choice, len(_files)))
+    if _choice == 'Skip':
+        return _choice
+    _force = _choice.startswith('Force')
+    _label = 'P4 Force Sync' if _force else 'P4 Open for Edit'
+    _progress_bar = None
+    try:
+        _progress_bar = cgmUI.doStartMayaProgressBar(
+            stepMaxValue=1, statusMessage='{0} | {1} file(s)'.format(_label, len(_files)),
+            interruptableState=False)
+    except Exception:
+        _progress_bar = None
+    try:
+        if _force:
+            _res = P4UTIL.sync_files_force(_files, p4_user=p4_user, p4_client=p4_client)
+        else:
+            _res = P4UTIL.edit_files(_files, p4_user=p4_user, p4_client=p4_client)
+    finally:
+        if _progress_bar:
+            try:
+                cgmUI.doEndMayaProgressBar(_progress_bar)
+            except Exception:
+                pass
+    if _res.get('ok'):
+        log.info('P4 Sync clobber result: {0} ok | {1} file(s)'.format(_label, len(_files)))
+    else:
+        log.error('P4 Sync clobber result: {0} failed | {1}'.format(
+            _label, _res.get('stderr') or 'unknown'))
+    return _choice
+
+
 def uiProject_p4_sync_directory_run(self, path, list_key='content'):
     """Deferred p4 sync run (Project fallback when Scene sync UI is unavailable)."""
     _path = os.path.normpath(path) if path else None
@@ -1033,6 +1092,8 @@ def uiProject_p4_sync_directory_run(self, path, list_key='content'):
     if _res.get('ok'):
         _count = _res.get('fileCount') or len(_res.get('lines') or [])
         log.info('P4 synced directory: {0} ({1} file(s))'.format(_path, _count))
+        if _res.get('clobbered'):
+            uiProject_p4_sync_clobber_resolve(self, _res['clobbered'], _user, _client, list_key=list_key)
         if _large_tree:
             log.info(
                 'P4 Get Latest: content sync complete — use column Refresh for P4 file colors')

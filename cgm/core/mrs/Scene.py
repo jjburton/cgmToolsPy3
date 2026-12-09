@@ -6756,6 +6756,9 @@ example:
                 log.info('P4 Get Latest: no files updated — {0}'.format(_path))
             else:
                 log.info('P4 synced directory: {0} ({1} file(s))'.format(_path, _count))
+            if _res.get('clobbered'):
+                Project.uiProject_p4_sync_clobber_resolve(
+                    self, _res['clobbered'], _user, _client, list_key=list_key)
             self._scene_p4_after_sync_directory(_path, list_key=list_key)
         else:
             log.error('P4 sync directory failed: {0} | {1}'.format(
@@ -7019,6 +7022,7 @@ example:
         import cgm.core.lib.perforce as P4UTIL
         P4UTIL.save_connection_prefs(p4_user=_user, p4_client=_client)
         _ok = 0
+        _clobbered = []
         _cancelled = False
         _progress_bar = self._scene_p4_multi_file_progress_begin('Sync', len(_paths))
         try:
@@ -7033,8 +7037,13 @@ example:
                     log.info('P4 synced: {0}'.format(_path))
                 else:
                     log.error('P4 sync failed: {0} | {1}'.format(_path, _res.get('stderr') or 'unknown'))
+                    _clobbered.extend(_res.get('clobbered') or [])
         finally:
             self._scene_list_progress_end(_progress_bar)
+        if _clobbered and not _cancelled:
+            if Project.uiProject_p4_sync_clobber_resolve(
+                    self, _clobbered, _user, _client, list_key=list_key) != 'Skip':
+                _ok += len(_clobbered)
         if _cancelled:
             log.warning('P4 Sync: cancelled — {0}/{1} file(s) done'.format(_ok, len(_paths)))
         if _ok:

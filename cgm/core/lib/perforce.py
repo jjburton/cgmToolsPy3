@@ -1392,6 +1392,9 @@ def _fstat_target_recursive(dir_path):
     return os.path.join(_dir, '...')
 
 
+_SYNC_CLOBBER_RE = re.compile(r"can't clobber writable file\s+(?P<path>.+?)\s*$", re.IGNORECASE)
+
+
 def _p4run_sync(target, force=False, p4_user=None, p4_client=None, progress_cb=None, cancel_cb=None,
                 progress_every=25):
     """
@@ -1506,12 +1509,25 @@ def _p4run_sync(target, force=False, p4_user=None, p4_client=None, progress_cb=N
 
     _exit = _proc.returncode
     _err_lines = [l for l in _lines if l.lower().startswith('error:')]
-    if _err_lines:
-        _err = _err_lines[0]
+    # noclobber: writable local file not opened in p4. p4 skips it and syncs the rest.
+    _clobbered = []
+    _real_err_lines = []
+    for _l in _err_lines:
+        _m = _SYNC_CLOBBER_RE.search(_l)
+        if _m:
+            _clobbered.append(os.path.normpath(_m.group('path').strip()))
+        else:
+            _real_err_lines.append(_l)
+    if _clobbered:
+        log.warning('P4 Sync: {0} writable file(s) not synced (noclobber) | {1}'.format(
+            len(_clobbered), ' | '.join(_clobbered[:10])))
+    if _real_err_lines:
+        _err = _real_err_lines[0]
     else:
         _err = ''
-    _errors = list(_err_lines)
-    _ok = _exit == 0 and not _errors and not _cancelled
+    _errors = list(_real_err_lines)
+    _partial = bool(_clobbered) and not _errors and not _cancelled
+    _ok = (_exit == 0 or _partial) and not _errors and not _cancelled
 
     if progress_cb and _lines and _ok and not _cancelled:
         try:
@@ -1525,6 +1541,8 @@ def _p4run_sync(target, force=False, p4_user=None, p4_client=None, progress_cb=N
         'stderr': _normalize_error(_err),
         'exitCode': _exit,
         'cancelled': _cancelled,
+        'clobbered': _clobbered,
+        'partial': _partial,
     }
 
 
@@ -3544,6 +3562,10 @@ def sync_file(disk_path, force=False, p4_user=None, p4_client=None):
 
     _out = _write_result('sync', _path, _res)
     _out['path'] = _path
+    _clob = [_path] if _SYNC_CLOBBER_RE.search(_out.get('stderr') or '') else []
+    if _clob:
+        log.warning('P4 Sync: 1 writable file(s) not synced (noclobber) | {0}'.format(_path))
+    _out['clobbered'] = _clob
     return _out
 
 
@@ -3601,7 +3623,40 @@ def sync_directory(
     _out['target'] = _target
     _out['cancelled'] = bool(_res.get('cancelled'))
     _out['fileCount'] = len(_res.get('lines') or [])
+    _out['clobbered'] = list(_res.get('clobbered') or [])
+    _out['partial'] = bool(_res.get('partial'))
     return _out
+
+
+def _run_on_paths_batched(action_args, disk_paths, p4_user=None, p4_client=None):
+    """Run one p4 command over many literal disk paths in _RECONCILE_BATCH_SIZE batches."""
+    _paths = [_normalize_disk_path(p) for p in disk_paths or [] if p]
+    if not _paths:
+        return {'ok': False, 'paths': [], 'stderr': 'no paths', 'lines': []}
+    _user, _client, _err = _require_connection(p4_user, p4_client)
+    if _err:
+        return {'ok': False, 'paths': _paths, 'stderr': _err, 'lines': []}
+    _lines = []
+    _errs = []
+    for _i in range(0, len(_paths), _RECONCILE_BATCH_SIZE):
+        _batch = _paths[_i:_i + _RECONCILE_BATCH_SIZE]
+        _res = _p4run(*(list(action_args) + [_p4_escape_filespec(p) for p in _batch]),
+                      p4_user=_user, p4_client=_client, ztag=False)
+        _lines.extend(_res.get('lines') or [])
+        if not _res.get('ok'):
+            _errs.append(_res.get('stderr') or 'unknown')
+    invalidate_fstat_paths(_paths, p4_user=_user, p4_client=_client)
+    return {'ok': not _errs, 'paths': _paths, 'stderr': '; '.join(_errs), 'lines': _lines}
+
+
+def edit_files(disk_paths, p4_user=None, p4_client=None):
+    """p4 edit over many files (batched). Keeps local content; returns ok/paths/stderr/lines."""
+    return _run_on_paths_batched(['edit'], disk_paths, p4_user=p4_user, p4_client=p4_client)
+
+
+def sync_files_force(disk_paths, p4_user=None, p4_client=None):
+    """p4 sync -f over many files (batched). OVERWRITES local content with head revision."""
+    return _run_on_paths_batched(['sync', '-f'], disk_paths, p4_user=p4_user, p4_client=p4_client)
 
 
 def _reconcile_action_counts(lines):
