@@ -2587,7 +2587,9 @@ def rig_shapes(self):
             mLookAt = cgmMeta.validateObjArg(ikCurve,'cgmObject',setClass=True)
             mLookAt.p_position = _ikPos
             
-            ATTR.copy_to(_short_module,'cgmName',mLookAt.mNode,driven='target')
+            for a in 'cgmName','cgmDirection','cgmModifier':
+                if ATTR.get(_short_module,a):
+                    ATTR.copy_to(_short_module,a,mLookAt.mNode,driven='target')
             #mIK.doStore('cgmName','head')
             mLookAt.doStore('cgmTypeModifier','lookAt')
             mLookAt.doName()
@@ -2783,11 +2785,15 @@ def rig_shapes(self):
             mShape = mBlock.getMessageAsMeta('settingsHelper')
             mSettings = mShape.doDuplicate(po=False)
             mSettings.p_parent = False
-            ATTR.copy_to(_short_module,'cgmName',mSettings.mNode,driven='target')
+            log.info("|{0}| >> settings source module: {1} | side: {2}".format(_str_func, _short_module, _side))
+            for a in 'cgmName','cgmDirection','cgmModifier':
+                if ATTR.get(_short_module,a):
+                    ATTR.copy_to(_short_module,a,mSettings.mNode,driven='target')
             #mSettings.doStore('cgmName','head')
             mSettings.doStore('cgmTypeModifier','settings')
             mSettings.doName()
-            #CORERIG.colorControl(mSettings.mNode,_side,'sub')            
+            log.info("|{0}| >> settings name tags | cgmName: {1} | cgmDirection: {2} | cgmModifier: {3} | name: {4}".format(_str_func, ATTR.get(mSettings.mNode,'cgmName'), ATTR.get(mSettings.mNode,'cgmDirection'), ATTR.get(mSettings.mNode,'cgmModifier'), mSettings.p_nameShort))
+            #CORERIG.colorControl(mSettings.mNode,_side,'sub')
             """
             pos = mHeadHelper.getPositionByAxisDistance('z+', _size * .75)
             
@@ -2834,7 +2840,9 @@ def rig_shapes(self):
             mRootCrv.doSnapTo(ml_joints[0])
             CORERIG.shapeParent_in_place(mRoot.mNode,mRootCrv.mNode, False)
     
-            ATTR.copy_to(_short_module,'cgmName',mRoot.mNode,driven='target')
+            for a in 'cgmName','cgmDirection','cgmModifier':
+                if ATTR.get(_short_module,a):
+                    ATTR.copy_to(_short_module,a,mRoot.mNode,driven='target')
             mRoot.doStore('cgmTypeModifier','root')
             mRoot.doName()
     
@@ -2853,7 +2861,9 @@ def rig_shapes(self):
 
                 mNeckIKRootShape.doSnapTo(ml_joints[0])
                 CORERIG.shapeParent_in_place(mNeckIKRoot.mNode,mNeckIKRootShape.mNode, False)
-                ATTR.copy_to(_short_module,'cgmName',mNeckIKRoot.mNode,driven='target')
+                for a in 'cgmName','cgmDirection','cgmModifier':
+                    if ATTR.get(_short_module,a):
+                        ATTR.copy_to(_short_module,a,mNeckIKRoot.mNode,driven='target')
                 mNeckIKRoot.doStore('cgmTypeModifier','ikNeckRoot')
                 mNeckIKRoot.doName()
         
