@@ -2399,11 +2399,17 @@ def rig_skeleton(self):
                         log.debug("|{0}| >> Creating ik mid control...".format(_str_func))  
                         #Lever...
                         mMidIK = mHelper.doCreateAt('joint')#ml_rigJoints[0]
-                        _nameSet = NAMETOOLS.combineDict( mBlock.getNameDict(ignore=['cgmType']))                    
-                        
+                        #Side/modifier go in as tags (not baked into cgmName) so they are not lost or doubled
+                        _short_module = self.mModule.mNode
+                        _l_tagCopy = [a for a in ('cgmDirection','cgmModifier') if ATTR.get(_short_module,a)]
+                        _nameSet = NAMETOOLS.combineDict( mBlock.getNameDict(ignore=['cgmType'] + _l_tagCopy))
+
                         mMidIK.doStore('cgmName', '{}_midIK_{}'.format(_nameSet,i))
+                        for a in _l_tagCopy:
+                            ATTR.copy_to(_short_module,a,mMidIK.mNode,driven='target')
                         mMidIK.p_parent = False
                         mMidIK.doName()
+                        log.info("|{0}| >> midIK name tags | cgmName: {1} | cgmDirection: {2} | cgmModifier: {3} | name: {4}".format(_str_func, ATTR.get(mMidIK.mNode,'cgmName'), ATTR.get(mMidIK.mNode,'cgmDirection'), ATTR.get(mMidIK.mNode,'cgmModifier'), mMidIK.p_nameShort))
                     
                         JOINT.freezeOrientation(mMidIK.mNode)
                         
@@ -2539,6 +2545,21 @@ def rig_skeleton(self):
         return
     except Exception as err:cgmGEN.cgmExceptCB(Exception,err,localDat=vars())        
 
+def _head_module_side_tags_name(mObj, short_module, str_func, label):
+    """
+    Copy the module's side/modifier tags onto a head control, name it and log the result.
+    Shared by the sided IK/FK/neck controls in rig_shapes. cgmName is not copied: each control
+    already carries its own name tag, and copying the module's would change centre names.
+    A tag is only copied when the module has a value, so centre heads name as before.
+    """
+    for a in 'cgmDirection','cgmModifier':
+        if ATTR.get(short_module,a):
+            ATTR.copy_to(short_module,a,mObj.mNode,driven='target')
+    mObj.doName()
+    log.info("|{0}| >> {1} name tags | cgmName: {2} | cgmDirection: {3} | cgmModifier: {4} | name: {5}".format(
+        str_func, label, ATTR.get(mObj.mNode,'cgmName'), ATTR.get(mObj.mNode,'cgmDirection'),
+        ATTR.get(mObj.mNode,'cgmModifier'), mObj.p_nameShort))
+
 #@cgmGEN.Timer
 def rig_shapes(self):
     try:
@@ -2620,7 +2641,7 @@ def rig_shapes(self):
             #ATTR.copy_to(_short_module,'cgmName',mIK.mNode,driven='target')
             #mIK.doStore('cgmName','head')
             if b_FKIKhead:mIK.doStore('cgmTypeModifier','ik')
-            mIK.doName()    
+            _head_module_side_tags_name(mIK, _short_module, _str_func, 'headIK')
             CORERIG.colorControl(mIK.mNode,_side,'main')
             self.mRigNull.connectChildNode(mIK,'headIK','rigNull')#Connect
             self.mRigNull.connectChildNode(mIK,'controlIK','rigNull')#Connect
@@ -2674,8 +2695,8 @@ def rig_shapes(self):
             mFKHead.doCopyNameTagsFromObject(mHeadTar.mNode,
                                              ignore=['cgmType','cgmTypeModifier'])
             mFKHead.doStore('cgmTypeModifier','fk')
-            mFKHead.doName()
-                                             
+            _head_module_side_tags_name(mFKHead, _short_module, _str_func, 'headFK')
+
             mHandleFactory.color(mFKHead.mNode,controlType='main')
             
 
@@ -2699,7 +2720,7 @@ def rig_shapes(self):
                 mIKHeadDriver = mFKHead.doCreateAt(setClass=True)
                 mIKHeadDriver.doStore('cgmType','ikHeadDriver')
                 mIKHeadDriver.p_parent = mIKHead.mNode
-                mIKHeadDriver.doName()
+                _head_module_side_tags_name(mIKHeadDriver, _short_module, _str_func, 'ikHeadDriver')
                 mIKHead.connectChildNode(mIKHeadDriver,'driver','control')#Connect
 
                 self.mRigNull.connectChildNode(mIKHead,'headIK','rigNull')#Connect
@@ -2716,7 +2737,7 @@ def rig_shapes(self):
                         ignore=['cgmType', 'cgmTypeModifier', 'cgmAlias'])
                     mNeckEndBezierIK.doStore('cgmTypeModifier', 'ikBezier')
                     mNeckEndBezierIK.doStore('cgmType', 'handle')
-                    mNeckEndBezierIK.doName()
+                    _head_module_side_tags_name(mNeckEndBezierIK, _short_module, _str_func, 'neckEndBezierIK')
                     self.mRigNull.connectChildNode(
                         mNeckEndBezierIK, 'controlIK', 'rigNull')
                 else:
@@ -2744,7 +2765,7 @@ def rig_shapes(self):
                 CORERIG.shapeParent_in_place(mIKBaseCrv.mNode, mIKBaseShape.mNode, False)                            
             
                 mIKBaseCrv.doStore('cgmTypeModifier','ikBase')
-                mIKBaseCrv.doName()
+                _head_module_side_tags_name(mIKBaseCrv, _short_module, _str_func, 'ikBase')
             
                 mHandleFactory.color(mIKBaseCrv.mNode, controlType = 'main',transparent=True)
             
