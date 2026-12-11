@@ -5654,27 +5654,124 @@ example:
 
         return True
 
-    def rename_below(self, mode = 'asset',*args):
-        _str_func = 'rename_below'
-        #remember, you need to pass a path up
+    #>>> Rename (asset / subtype / set / variation) — whole-token, root-scoped, Perforce-aware
+    _RENAME_ILLEGAL_CHARS = '<>:"/\\|?*'
+
+    def _rename_scope(self, mode):
+        """
+        Folder a rename acts on. Returns (current_name, root_path) or (None, reason).
+        The name is the folder's own basename: the planner matches it as a whole token under root.
+        """
+        _root = None
         if mode == 'asset':
-            sourceName = self.selectedAsset
-            path = self.path_dir_category
-        elif mode == 'set':
-            sourceName = self.selectedSet
-            path = self.path_subType            
+            _root = self.path_asset
         elif mode == 'subtype':
             if self._subtype_is_asset_root():
-                return log.warning(log_msg(_str_func, "Asset root is not a subtype folder — nothing to rename"))
-            sourceName = self.selectedSet
-            path = self.path_asset
-        elif mode in ['variant','variation']:
-            sourceName = self.selectedVariation
-            path = self.path_set
+                return None, "Asset root is not a subtype folder - nothing to rename"
+            _root = self.path_subType
+            _asset = self.path_asset
+            if _root and _asset and os.path.normpath(_root) == os.path.normpath(_asset):
+                return None, "Subtype folder resolves to the asset root - nothing to rename"
+        elif mode == 'set':
+            if not self.hasSub or not self.selectedSet:
+                return None, "No set selected"
+            _root = self.path_set
+        elif mode in ('variant', 'variation'):
+            if not self.selectedVariation:
+                return None, "No variation selected"
+            _root = self.path_variationDirectory
         else:
-            return log.warning(log_msg(_str_func, "Unknown mode: {0}".format(mode)))        
+            return None, "Unknown mode: {0}".format(mode)
+        if not _root or not isinstance(_root, str) or not os.path.isdir(_root):
+            return None, "Folder to rename not found on disk: {0}".format(_root)
+        _root = os.path.normpath(_root)
+        return os.path.basename(_root), _root
 
+    def _rename_validate_name(self, sourceName, newName):
+        """Returns (clean_name, error). Rejects empty / unchanged / separator or illegal characters."""
+        _new = (newName or '').strip()
+        if not _new:
+            return None, "Must enter a new name"
+        if _new == sourceName:
+            return None, "Must have a different name"
+        if _new in ('.', '..'):
+            return None, "Invalid name: {0}".format(_new)
+        _bad = sorted(set(c for c in _new if c in self._RENAME_ILLEGAL_CHARS or ord(c) < 32))
+        if _bad:
+            return None, "Name has illegal characters: {0}".format(' '.join(repr(c) for c in _bad))
+        return _new, None
 
+    def _scene_p4_unavailable_reason(self):
+        """None when Perforce is connected + logged in; otherwise the human-readable reason."""
+        import cgm.core.lib.perforce as P4UTIL
+        _user, _client = self._scene_p4_connection()
+        if not _user or not _client:
+            return 'Perforce user / client not set (set them in the cgmP4 tool).'
+        if not P4UTIL.is_available(force=True, p4_user=_user, p4_client=_client):
+            return P4UTIL._cache.get('unavailable_reason') or 'Perforce is not reachable (p4 info failed).'
+        _login = P4UTIL.check_login(p4_user=_user, p4_client=_client)
+        if not _login.get('ok'):
+            return _login.get('reason') or 'Not logged in to Perforce.'
+        return None
+
+    def _rename_progress_callbacks(self, progress_bar):
+        """(progress_cb(index, total, old, new), cancel_cb()) driving one Maya progress bar. Cancel latches."""
+        _state = {'cancelled': False}
+
+        def _progress(index, total, old, new):
+            if not progress_bar or _state['cancelled']:
+                return
+            _state['cancelled'] = bool(self._scene_list_progress_update(
+                progress_bar,
+                status='Moving: {0}'.format(os.path.basename(old or '')),
+                progress=index,
+                max_value=max(total, 1)))
+            try:
+                mc.refresh()
+            except Exception:
+                pass
+
+        def _cancel():
+            if not _state['cancelled'] and progress_bar:
+                try:
+                    _state['cancelled'] = bool(mc.progressBar(progress_bar, query=True, isCancelled=True))
+                except Exception:
+                    pass
+            return _state['cancelled']
+
+        return _progress, _cancel
+
+    def _rename_dialog(self, title, message, buttons=('OK',), icon='information'):
+        return mc.confirmDialog(
+            title=title, message=message, button=list(buttons), defaultButton=buttons[-1],
+            cancelButton=buttons[-1], dismissString=buttons[-1], icon=icon)
+
+    def rename_below(self, mode = 'asset',*args):
+        """
+        Rename the selected asset / subtype / set / variation folder and every whole-token match of its name
+        in the folder and file names below it. Perforce project: p4 edit + p4 move (default changelist,
+        never submitted); refuses when Perforce is unavailable. Otherwise plain disk rename.
+        """
+        _str_func = 'rename_below'
+        import cgm.core.lib.perforce as P4UTIL
+
+        sourceName, root = self._rename_scope(mode)
+        if sourceName is None:
+            return log.warning(log_msg(_str_func, root))
+
+        # Gate first: a Perforce project never falls back to an unmanaged disk rename.
+        _b_p4 = self._scene_p4_menu_active()
+        _user = _client = None
+        if _b_p4:
+            _reason = self._scene_p4_unavailable_reason()
+            if _reason:
+                self._rename_dialog(
+                    'Rename {0}'.format(mode.capitalize()),
+                    'This project uses Perforce, but Perforce is not available:\n\n{0}\n\n'
+                    'Nothing was changed. Fix the connection and try again.'.format(_reason),
+                    icon='critical')
+                return log.error(log_msg(_str_func, "Perforce unavailable, rename aborted: {0}".format(_reason)))
+            _user, _client = self._scene_p4_connection()
 
         result = mc.promptDialog(
             title='Rename {0}'.format(mode.capitalize()),
@@ -5684,54 +5781,171 @@ example:
                     defaultButton='OK',
                             cancelButton='Cancel',
                                         dismissString='Cancel')
+        if result != 'OK':
+            return
 
+        newName, _err = self._rename_validate_name(sourceName, mc.promptDialog(query=True, text=True))
+        if _err:
+            return log.warning(log_msg(_str_func, _err))
 
-        if result == 'OK':
-            newName = mc.promptDialog(query=True, text=True)
-            if not newName:
-                return log.warning(log_msg(_str_func, "Must enter a new name"))
-            if newName == sourceName:
-                return log.warning(log_msg(_str_func, "Must have a different name"))
+        log.info(log_msg(_str_func, "Current: {0} | New: {1} | root: {2}".format(sourceName, newName, root)))
 
-            #_path = r"{0}".format(path)
-            #print os.path.normpath(path)
-            log.info(log_msg(_str_func,"Current: {0}".format(sourceName)))
-            log.info(log_msg(_str_func,"New: {0}".format(newName)))
-            log.info(log_msg(_str_func,"path: {0}".format(path)))
+        plan = CGMOS.plan_rename_in_path(root, sourceName, newName, rename_root=True)
+        if plan['error']:
+            self._rename_dialog('Rename {0}'.format(mode.capitalize()), plan['error'], icon='critical')
+            return log.warning(log_msg(_str_func, plan['error']))
+        if plan['collisions']:
+            _lines = '\n'.join(plan['collisions'][:10])
+            if len(plan['collisions']) > 10:
+                _lines += '\n... (+{0} more)'.format(len(plan['collisions']) - 10)
+            self._rename_dialog(
+                'Rename {0}'.format(mode.capitalize()),
+                'Rename would overwrite existing paths. Nothing was changed.\n\n{0}'.format(_lines),
+                icon='critical')
+            return log.error(log_msg(_str_func, "Collisions, rename aborted: {0}".format(plan['collisions'])))
+        if not plan['file_pairs'] and not plan['dir_pairs']:
+            return log.warning(log_msg(_str_func, "Nothing matches '{0}' as a whole name token".format(sourceName)))
 
+        _n_files = len(plan['file_pairs'])
+        _n_dirs = len(plan['dir_pairs'])
 
-            #Do the rename pass...
-            try:
-                CGMOS.rename_filesInPath(path, sourceName, newName)
-            except Exception as err:
-                log.error(err)
-                return log.warning(log_msg(_str_func, "Error on rename. Check if you have one of the directories open as file browsers"))
+        if not _b_p4:
+            _msg = ('Rename {0} to {1}?\n\n{2}\n  ->  {3}\n\nFolders: {4}    Files: {5}\n\n'
+                    'Plain disk rename (project does not use Perforce).').format(
+                sourceName, newName, plan['root_old'], plan['root_new'], _n_dirs, _n_files)
+            if mc.confirmDialog(title='Rename {0}'.format(mode.capitalize()), message=_msg,
+                                button=['Rename', 'Cancel'], defaultButton='Cancel',
+                                cancelButton='Cancel', dismissString='Cancel') != 'Rename':
+                return
+            self._defer_ui(self._rename_run_disk, mode, plan)
+            return
 
-            self.LoadCategoryList(self.directory)
-            if mode == 'asset':
-                self.assetList['scrollList'].clearSelection()
-                self._selectByValueIfPresent(self.assetList['scrollList'], newName, selCommand=False)
-                self.uiFunc_assetList_select()
+        # Perforce: classify every file (one batched fstat), preview, confirm.
+        _bar = self._scene_list_progress_begin(
+            'Rename preview | classifying {0} file(s)'.format(_n_files), max_steps=max(_n_files, 1))
+        try:
+            move_plan = P4UTIL.plan_move_paths(
+                plan['file_pairs'], p4_user=_user, p4_client=_client, force=True, rename_plan=plan,
+                progress_cb=lambda idx, total, label: self._scene_list_progress_update(
+                    _bar, status='Rename preview | {0}'.format(label), progress=idx, max_value=total))
+        finally:
+            self._scene_list_progress_end(_bar)
+
+        if move_plan.get('cancelled'):
+            return log.warning(log_msg(_str_func, "Preview cancelled, nothing changed"))
+        if not move_plan.get('ok'):
+            self._rename_dialog(
+                'Rename {0}'.format(mode.capitalize()),
+                'Perforce preview failed. Nothing was changed.\n\n{0}'.format(move_plan.get('stderr') or 'unknown'),
+                icon='critical')
+            return log.error(log_msg(_str_func, "Preview failed: {0}".format(move_plan.get('stderr'))))
+
+        _counts = move_plan['counts']
+        _summary = 'Move: {0}    Disk only: {1}    Trash (not added): {2}    Blocked: {3}'.format(
+            _counts.get('move', 0), _counts.get('disk', 0), _counts.get('trash', 0), _counts.get('blocked', 0))
+        _blocked = [e for e in move_plan['entries'] if e[2] == P4UTIL.MOVE_CLASS_BLOCKED]
+        if _blocked:
+            _lines = ['{0}  [{1}]'.format(os.path.basename(e[0]), e[3]) for e in _blocked[:10]]
+            if len(_blocked) > 10:
+                _lines.append('... (+{0} more, see Script Editor)'.format(len(_blocked) - 10))
+            for e in _blocked:
+                log.warning(log_msg(_str_func, "Blocked: {0} | {1}".format(e[0], e[3])))
+            self._rename_dialog(
+                'Rename {0}'.format(mode.capitalize()),
+                'Rename blocked. Nothing will change.\n\n{0}\n\n{1}'.format(_summary, '\n'.join(_lines)),
+                buttons=('OK',), icon='critical')
+            return
+        _msg = ('Rename {0} to {1}?\n\n{2}\n  ->  {3}\n\n{4}\n\n'
+                'Tracked files are opened with p4 edit + p4 move in the default changelist. '
+                'Nothing is submitted.').format(
+            sourceName, newName, plan['root_old'], plan['root_new'], _summary)
+        if mc.confirmDialog(title='Rename {0}'.format(mode.capitalize()), message=_msg,
+                            button=['Rename', 'Cancel'], defaultButton='Cancel',
+                            cancelButton='Cancel', dismissString='Cancel') != 'Rename':
+            return
+        self._defer_ui(self._rename_run_p4, mode, move_plan, _user, _client)
+
+    def _rename_run_disk(self, mode, plan):
+        """Apply a plan_rename_in_path plan on disk under a cancellable progress bar, then refresh lists."""
+        _str_func = '_rename_run_disk'
+        _bar = self._scene_list_progress_begin(
+            'Rename | {0}'.format(plan['root_old']), max_steps=max(len(plan['file_pairs']), 1))
+        _progress, _cancel = self._rename_progress_callbacks(_bar)
+        _res = None
+        try:
+            _res = CGMOS.apply_rename_plan_disk(plan, progress_cb=_progress, cancel_cb=_cancel)
+        except Exception as err:
+            log.error(log_msg(_str_func, "{0}".format(err)))
+        finally:
+            self._scene_list_progress_end(_bar)
+
+        if _res is None or not _res['ok'] or _res['cancelled']:
+            log.warning(log_msg(
+                _str_func, "Rename did not complete (cancelled or failed). Check folders open in a file browser. "
+                "Failed: {0}".format(_res['failed'] if _res else 'exception')))
+        else:
+            log.info(log_msg(_str_func, "Renamed {0} file(s) -> {1}".format(
+                len(_res['moved']), plan['root_new'])))
+        self._rename_refresh(mode, plan['root_old'], plan['root_new'])
+
+    def _rename_run_p4(self, mode, move_plan, user, client):
+        """Apply a previewed plan_move_paths plan (p4 edit + move, default CL, never submit) with a cancellable bar."""
+        _str_func = '_rename_run_p4'
+        import cgm.core.lib.perforce as P4UTIL
+        _plan = move_plan.get('rename_plan') or {}
+        _bar = self._scene_list_progress_begin(
+            'Perforce rename | {0}'.format(_plan.get('root_old')), max_steps=max(len(move_plan['entries']), 1))
+        _progress, _cancel = self._rename_progress_callbacks(_bar)
+        _res = {'ok': False, 'stderr': 'exception', 'moved': [], 'failed': [], 'cancelled': False}
+        try:
+            _res = P4UTIL.move_paths(
+                move_plan, changelist=None, p4_user=user, p4_client=client,
+                progress_cb=_progress, cancel_cb=_cancel)
+        except Exception as err:
+            log.error(log_msg(_str_func, "{0}".format(err)))
+            _res['stderr'] = str(err)
+        finally:
+            self._scene_list_progress_end(_bar)
+
+        for _line in _res.get('lines') or []:
+            log.info(log_msg(_str_func, "P4 | {0}".format(_line)))
+        if _res.get('ok'):
+            log.info(log_msg(_str_func, "Renamed {0} file(s) -> {1} | open in default changelist, not submitted".format(
+                len(_res['moved']), _plan.get('root_new'))))
+        else:
+            if _res.get('cancelled'):
+                log.warning(log_msg(_str_func, "Cancelled. {0} file(s) already moved stay open in the default changelist; "
+                                    "the rest were not touched. Revert in P4V to undo.".format(len(_res['moved']))))
             else:
-                self._selectByValueIfPresent(
-                    self.assetList['scrollList'], self.var_lastAsset.getValue(), selCommand=False)
-                self.uiFunc_assetList_select()
+                log.warning(log_msg(_str_func, "Rename failed: {0}. {1} file(s) already moved stay open in the "
+                                    "default changelist.".format(_res.get('stderr'), len(_res['moved']))))
+            for _old, _new, _why in _res.get('failed') or []:
+                log.warning(log_msg(_str_func, "Failed: {0} -> {1} | {2}".format(_old, _new, _why)))
+            _edited = _res.get('edited_unmoved') or []
+            if _edited:
+                log.warning(log_msg(_str_func, "{0} file(s) were opened for edit but NOT moved (revert unchanged with: "
+                                    "p4 revert -a <paths>):\n{1}".format(len(_edited), '\n'.join(_edited))))
+            _disk_left = _res.get('disk_left') or []
+            _dirs_left = _res.get('dirs_left') or []
+            if _disk_left or _dirs_left:
+                log.warning(log_msg(_str_func, "{0} disk-only file(s) and {1} old folder(s) were left at the OLD path "
+                                    "(split tree on disk):\n{2}".format(
+                                        len(_disk_left), len(_dirs_left), '\n'.join(_disk_left + _dirs_left))))
+        self._rename_refresh(mode, _plan.get('root_old'), _plan.get('root_new'))
 
-            _focus = path
-            if mode in ('variant', 'variation'):
-                _focus = os.path.join(path, newName) if path else None
-            elif mode == 'subtype':
-                _sub_root = self.path_subType
-                if _sub_root and isinstance(_sub_root, str):
-                    _focus = os.path.join(_sub_root, newName)
-            self._republish_navigation_lists(from_level='sets', focus_path=_focus)
-
-
-
-
-
-
-
+    def _rename_refresh(self, mode, root_old, root_new):
+        """Reload Scene lists after a rename (full or partial) and reselect the renamed item."""
+        _focus = root_new if root_new and os.path.isdir(root_new) else root_old
+        self.LoadCategoryList(self.directory)
+        if mode == 'asset':
+            self.assetList['scrollList'].clearSelection()
+            self._selectByValueIfPresent(self.assetList['scrollList'], os.path.basename(_focus), selCommand=False)
+            self.uiFunc_assetList_select()
+        else:
+            self._selectByValueIfPresent(
+                self.assetList['scrollList'], self.var_lastAsset.getValue(), selCommand=False)
+            self.uiFunc_assetList_select()
+        self._republish_navigation_lists(from_level='sets', focus_path=_focus)
 
 
     def RenameAsset(self, *args):

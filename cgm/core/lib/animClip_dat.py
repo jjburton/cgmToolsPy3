@@ -7,7 +7,9 @@ runs ensure_boundary_keys. Apply matches the target object, then keys each chann
 attr via apply_to_plug (Replace/Merge/Insert). Mapping: Auto/Name/Index plus
 PoseManager match methods via r9Core.matchNodeLists. Dest list is the Maya
 selection when anything is picked, else a global Name map. Apply Layer is
-Base or a specified Maya animLayer.
+Base, a specified Maya animLayer, or From Clip. Clip v2 stores animLayers
+(clip level) and per-channel layers [{layer, curve}]; channel curve is the base
+layer curve. Layer data rides on the same dest mapping (no mapping changes).
 """
 __MAYALOCAL = 'ANIMCLIPDAT'
 
@@ -43,20 +45,30 @@ __version__ = cgmGEN.__RELEASESTRING
 log_msg = cgmGEN.logString_msg
 log_start = cgmGEN.logString_start
 
-_CLIP_VERSION = 1
+_CLIP_VERSION = 2  # 2: clip 'animLayers' + channel 'layers' (v1 clips load and paste unchanged)
+
+
+def _clip_log(msg):
+    """Prefix for every AnimClip layer/capture/paste log line."""
+    return 'cgmAnimClip | {}'.format(msg)
 
 
 def reload_dependencies():
-    """Reload AnimClip backend modules (tool open / ui.reload)."""
+    """Reload AnimClip backend modules (tool open / ui.reload). Dependencies first, one log line each."""
     from cgm.core import cgm_Dat as _CGMDAT
     import cgm.core.lib.animClip_curve as _animClip_curve
     import cgm.core.lib.search_utils as _SEARCH
-    cgmGEN._reloadMod(_CGMDAT)
-    cgmGEN._reloadMod(_SEARCH)
-    cgmGEN._reloadMod(_animClip_curve)
-    global ANIMCLIPCURVE, SEARCH
+    import cgm.core.lib.shared_data as _CORESHARE
+    log.info(_clip_log('reload dependencies | start'))
+    for _mod in (_CGMDAT, _CORESHARE, _SEARCH, _animClip_curve):
+        log.info(_clip_log('reload {}'.format(_mod.__name__)))
+        cgmGEN._reloadMod(_mod)
+    global ANIMCLIPCURVE, SEARCH, CORESHARE
     ANIMCLIPCURVE = _animClip_curve
     SEARCH = _SEARCH
+    CORESHARE = _CORESHARE
+    log.info(_clip_log('reload dependencies | done'))
+    log.info(cgmGEN._str_subLine)
     return ANIMCLIPCURVE
 
 
@@ -86,11 +98,83 @@ def _clip_duration(d):
     return abs(int(end) - int(start))
 
 
-def _clip_curve_count(d):
+def _obj_curve_count(obj):
+    """Curves on one clip object: one per channel base curve plus one per animLayer curve."""
     n = 0
-    for obj in d.get('objects') or []:
-        n += len(obj.get('channels') or [])
+    for ch in obj.get('channels') or []:
+        if ch.get('curve'):
+            n += 1
+        n += len(ch.get('layers') or [])
     return n
+
+
+def _clip_curve_count(d):
+    """Curves in the clip: sum of _obj_curve_count (base + animLayer curves)."""
+    return sum(_obj_curve_count(obj) for obj in d.get('objects') or [])
+
+
+def _plug_real_name(node, attr):
+    """Canonical attr name for a plug: the real long name. ATTR.get_nameLong resolves an aliasAttr
+    (rigScale -> scaleX), so the alias get_keyed reports and the name `animLayer -q -attribute` lists
+    compare equal. Falls back to attr."""
+    try:
+        return ATTR.get_nameLong(node, attr) or attr
+    except Exception:
+        return attr
+
+
+def _obj_layer_curve_count(obj):
+    """Animation-layer curves on one clip object."""
+    n = 0
+    for ch in obj.get('channels') or []:
+        n += len(ch.get('layers') or [])
+    return n
+
+
+def _clip_layer_curve_count(d):
+    return sum(_obj_layer_curve_count(obj) for obj in d.get('objects') or [])
+
+
+def _clip_curves_text(d):
+    """Header curve text. v1 / no animLayers: '358 curves' (unchanged). With animLayers the total
+    (base + layer, same as _clip_curve_count) is split: '358 curves (240 base, 118 layer)'."""
+    total = _clip_curve_count(d)
+    if not d.get('animLayers'):
+        return '{} curves'.format(total)
+    nLayer = _clip_layer_curve_count(d)
+    return '{} curves ({} base, {} layer)'.format(total, total - nLayer, nLayer)
+
+
+def _clip_layers_text(d):
+    """Header layer suffix '3 layers' ('1 layer' for one); '' when the clip has none. Names are in the tooltip."""
+    n = len(d.get('animLayers') or [])
+    if not n:
+        return ''
+    return '{} layer{}'.format(n, '' if n == 1 else 's')
+
+
+def _clip_layers_tooltip(d):
+    """One line per clip animLayer (kind, weight, mute) for the header tooltip; '' when none."""
+    lines = []
+    for e in d.get('animLayers') or []:
+        lines.append('{} | {} | weight {:g}{}'.format(
+            e.get('name') or '--',
+            'override' if e.get('override') else 'additive',
+            float(e.get('weight', 1.0)),
+            ' | muted' if e.get('mute') else ''))
+    return '\n'.join(lines)
+
+
+def _capture_curve_dat(curve, start, end, keyStartEnd):
+    """snapshot -> optional boundary keys -> slice -> offset. None when no keys are left."""
+    dat = ANIMCLIPCURVE.snapshot(curve)
+    if keyStartEnd:
+        dat = ANIMCLIPCURVE.ensure_boundary_keys(dat, curve, start, end)
+    dat = ANIMCLIPCURVE.slice_keys(dat, start, end)
+    dat = ANIMCLIPCURVE.offset_keys(dat, start)
+    if not dat or not dat.get('keys'):
+        return None
+    return dat
 
 
 def _progress_begin(maxValue, status):
@@ -132,6 +216,12 @@ _l_applyMapping = ('Auto', 'Name', 'Index',
 _l_poseMapping = ('base', 'metaData', 'stripPrefix', 'mirrorIndex', 'mirrorIndex_ID')
 _APPLY_LAYER_BASE = 'Base'
 _APPLY_LAYER_NEW = 'New'
+_APPLY_LAYER_CLIP = 'From Clip'
+
+
+def _is_apply_layer_clip(layer):
+    return bool(layer) and str(layer).strip().lower() == _APPLY_LAYER_CLIP.lower()
+
 _l_applyLayerKind = ('Override', 'Additive')
 
 
@@ -187,6 +277,9 @@ def empty_clip_dat():
         'keyStartEnd': False,
         'relative': False,
         'namespace': '',
+        # [{name, override, weight, mute, parent}] bottom->top, BaseAnimation skipped
+        'animLayers': [],
+        # channels: {attr, plug, curve (base layer, optional), layers: [{layer, curve}] (optional)}
         'objects': [],
     }
 
@@ -535,45 +628,314 @@ def _match_pose_destinations(objects, mapping, dest_pool, clip_ns=''):
     return dests
 
 
-def _match_destinations(objects, mapping='Name', namespace='', dests=None):
+_l_autoRules = ('name', 'sideSwap', 'identity', 'order')
+
+
+def _short_key(name):
+    """Namespace and DAG path stripped."""
+    return str(name or '').split('|')[-1].split(':')[-1]
+
+
+def _swap_side_name(name):
+    """Swap side tokens in an '_' delimited name: R__signEnd_ikBezier_anim -> L__signEnd_ikBezier_anim.
+    Whole tokens only (SHARED d_sideTokenSwap), so 'Rig' or 'Lever' never change."""
+    if not name:
+        return ''
+    d_swap = CORESHARE.d_sideTokenSwap
+    return '_'.join(d_swap.get(tok, tok) for tok in str(name).split('_'))
+
+
+def _side_tokens(name):
+    """Set of side tokens (SHARED d_sideTokenSwap keys) among the '_' tokens of name."""
+    d_swap = CORESHARE.d_sideTokenSwap
+    return set(tok for tok in str(name or '').split('_') if tok in d_swap)
+
+
+def _swap_side_long(longName):
+    """_swap_side_name on every DAG path token."""
+    if not longName:
+        return ''
+    return '|'.join(_swap_side_name(tok) for tok in str(longName).split('|'))
+
+
+def _identity_keys(info, swapDirection=False):
+    """Hashable (cgmName, cgmType, cgmDirection) key, or '' when the object has no cgmName.
+    swapDirection flips left/right so a source side can pair with the opposite dest side."""
+    cgmName = info.get('cgmName') or ''
+    if not cgmName:
+        return ''
+    cgmDirection = info.get('cgmDirection') or ''
+    if swapDirection:
+        cgmDirection = CORESHARE.d_sideTokenSwap.get(cgmDirection, '')
+        if not cgmDirection:
+            return ''
+    return (cgmName, info.get('cgmType') or '', cgmDirection)
+
+
+def _meta_key(info):
+    """Stored Red9 wire map as a hashable key, or ''."""
+    raw = _meta_map(info.get('metaData'))
+    if not raw:
+        return ''
+    return (str(raw.get('metaAttr')), str(raw.get('metaNodeID')))
+
+
+def _pair_by_key(l_srcKeys, l_destKeys, l_srcLongs, l_destLongs, d_pairs, rule,
+                 allowGroupOrder=False):
+    """Pair free sources to free dests that share a key. d_pairs {srcIdx: (destIdx, rule)} is extended.
+    One free source and one free dest on a key pair. Several on either side (duplicate short names
+    in different blocks): equal long names pair, never the first hit. allowGroupOrder then pairs the
+    rest of a key's group in order when the counts match; those rows are labelled 'order'."""
+    taken = set(v[0] for v in d_pairs.values())
+    d_srcIdxByKey = {}
+    for i, key in enumerate(l_srcKeys):
+        if key and i not in d_pairs:
+            d_srcIdxByKey.setdefault(key, []).append(i)
+    d_destIdxByKey = {}
+    for j, key in enumerate(l_destKeys):
+        if key and j not in taken:
+            d_destIdxByKey.setdefault(key, []).append(j)
+    for key, l_src in d_srcIdxByKey.items():
+        l_dest = list(d_destIdxByKey.get(key) or [])
+        if not l_dest:
+            continue
+        if len(l_src) == 1 and len(l_dest) == 1:
+            d_pairs[l_src[0]] = (l_dest[0], rule)
+            continue
+        l_unpaired = []
+        for i in l_src:
+            hit = None
+            if l_srcLongs[i]:
+                for j in l_dest:
+                    if l_srcLongs[i] == l_destLongs[j]:
+                        hit = j
+                        break
+            if hit is None:
+                l_unpaired.append(i)
+            else:
+                d_pairs[i] = (hit, rule)
+                l_dest.remove(hit)
+        if allowGroupOrder and l_unpaired and len(l_unpaired) == len(l_dest):
+            for i, j in zip(l_unpaired, l_dest):
+                d_pairs[i] = (j, 'order')
+
+
+def _auto_pair(l_srcInfos, l_destInfos):
+    """Auto mapping core (pure data, no Maya). Infos are _object_identity-shaped dicts.
+    Returns {srcIdx: (destIdx, rule)} with each dest used once. Rules, most trusted first:
+    name (short name, ns stripped), sideSwap (same name with L/R tokens swapped),
+    identity (stored wire map, then cgmName/cgmType/cgmDirection, then with the direction swapped),
+    then duplicate-name groups by order, then selection order for all leftovers when counts match.
+    Both 'order' passes are flagged so order-only pairing never hides behind 'matched'.
+    Swaps (sideSwap, direction-swapped identity) are skipped for a side token that already has
+    exact-name hits in the dest set: that side was renamed, not mirrored (logged)."""
+    d_pairs = {}
+    srcShort = [_short_key(o.get('shortName')) for o in l_srcInfos]
+    srcLong = [str(o.get('longName') or '') for o in l_srcInfos]
+    destShort = [_short_key(o.get('shortName')) for o in l_destInfos]
+    destLong = [str(o.get('longName') or '') for o in l_destInfos]
+    srcSwapShort = [_swap_side_name(s) if _swap_side_name(s) != s else '' for s in srcShort]
+    srcSwapLong = [_swap_side_long(s) for s in srcLong]
+
+    _pair_by_key(srcShort, destShort, srcLong, destLong, d_pairs, 'name')
+
+    # sideSwap guard: a side that already has exact-name hits in the dest set is not being swapped
+    # wholesale, so an unpaired source on that side was renamed, not mirrored. Don't cross sides.
+    l_srcSides = [_side_tokens(s) for s in srcShort]
+    sidesHit = set()
+    for i in d_pairs:
+        sidesHit |= l_srcSides[i]
+    blocked = set(i for i in range(len(l_srcInfos))
+                  if i not in d_pairs and l_srcSides[i] & sidesHit)
+    if blocked:
+        for side in sorted(set().union(*[l_srcSides[i] & sidesHit for i in blocked])):
+            l_names = [srcShort[i] for i in sorted(blocked) if side in l_srcSides[i]]
+            log.info(log_msg('_auto_pair', 'sideSwap skipped for {} source(s) on side {} (e.g. {}) | '
+                                           '{} source(s) on that side match the dest by exact name, '
+                                           'so a swap would cross sides'.format(
+                                               len(l_names), side, ', '.join(l_names[:3]),
+                                               sum(1 for i in d_pairs if side in l_srcSides[i]))))
+        srcSwapShort = ['' if i in blocked else s for i, s in enumerate(srcSwapShort)]
+    _pair_by_key(srcSwapShort, destShort, srcSwapLong, destLong, d_pairs, 'sideSwap')
+    _pair_by_key([_meta_key(o) for o in l_srcInfos], [_meta_key(o) for o in l_destInfos],
+                 srcLong, destLong, d_pairs, 'identity')
+    l_destId = [_identity_keys(o) for o in l_destInfos]
+    _pair_by_key([_identity_keys(o) for o in l_srcInfos], l_destId,
+                 srcLong, destLong, d_pairs, 'identity')
+    _pair_by_key([('' if i in blocked else _identity_keys(o, swapDirection=True))
+                  for i, o in enumerate(l_srcInfos)], l_destId,
+                 srcSwapLong, destLong, d_pairs, 'identity')
+    _pair_by_key(srcShort, destShort, srcLong, destLong, d_pairs, 'name', allowGroupOrder=True)
+    _pair_by_key(srcSwapShort, destShort, srcSwapLong, destLong, d_pairs, 'sideSwap',
+                 allowGroupOrder=True)
+
+    l_srcLeft = [i for i in range(len(l_srcInfos)) if i not in d_pairs]
+    taken = set(v[0] for v in d_pairs.values())
+    l_destLeft = [j for j in range(len(l_destInfos)) if j not in taken]
+    if l_srcLeft and len(l_srcLeft) == len(l_destLeft):
+        for i, j in zip(l_srcLeft, l_destLeft):
+            d_pairs[i] = (j, 'order')
+    return d_pairs
+
+
+def _match_auto_destinations(objects, sel):
+    """Auto mapping against the dest pool sel. Returns (dests, rules) parallel to objects."""
+    _str_func = '_match_destinations'
+    l_destInfos = [_object_identity(d) for d in sel]
+    d_pairs = _auto_pair(objects, l_destInfos)
+    dests = [None] * len(objects)
+    rules = [None] * len(objects)
+    for i, (j, rule) in d_pairs.items():
+        dests[i] = sel[j]
+        rules[i] = rule
+    nOrder = sum(1 for r in rules if r == 'order')
+    if nOrder:
+        log.warning(log_msg(_str_func,
+                            'Auto paired {} of {} by order only (no name or identity match); '
+                            'check the rows tagged [order]'.format(nOrder, len(objects))))
+    return dests, rules
+
+
+def _match_destinations_ruled(objects, mapping='Name', namespace='', dests=None):
+    """(dests, rules) parallel to objects. rule is None on a miss; Auto reports
+    name / sideSwap / identity / order, every other mapping reports its own name."""
     mapping = mapping or 'Name'
     if dests is not None:
         sel = _normalize_nodes(dests)
         if not sel:
-            return [None] * len(objects or [])
+            return [None] * len(objects or []), [None] * len(objects or [])
     else:
         sel = _selected_transforms()
         if not sel:
-            return _name_destinations(objects, namespace)
+            found = _name_destinations(objects, namespace)
+            return found, [('name' if d else None) for d in found]
     if mapping == 'Index':
         if len(sel) < len(objects):
             log.warning(log_msg('_match_destinations',
                                 'Index mapping needs {} selected, got {}'.format(
                                     len(objects), len(sel))))
-        dests = []
+        found = []
         for i, obj in enumerate(objects):
-            dests.append(sel[i] if i < len(sel) else None)
-        return dests
-    if mapping == 'Auto' and len(sel) == len(objects):
-        return list(sel)
-    if mapping in _l_poseMapping:
-        return _match_pose_destinations(objects, mapping, sel, namespace)
-    return _name_destinations(objects, namespace, sel=sel)
+            found.append(sel[i] if i < len(sel) else None)
+    elif mapping == 'Auto':
+        return _match_auto_destinations(objects, sel)
+    elif mapping in _l_poseMapping:
+        found = _match_pose_destinations(objects, mapping, sel, namespace)
+    else:
+        found = _name_destinations(objects, namespace, sel=sel)
+    return found, [(mapping if d else None) for d in found]
 
 
-def _preview_mapping(objects, mapping='Name', namespace='', dests=None):
-    """Clip shortName → dest shortName (or None) for the current mapping. Does not paste."""
-    dests = _match_destinations(objects, mapping, namespace, dests=dests) or []
+def _match_destinations(objects, mapping='Name', namespace='', dests=None):
+    return _match_destinations_ruled(objects, mapping, namespace, dests=dests)[0]
+
+
+def _mapping_row_text(src, dst, rule):
+    """'R__signEnd_ikBezier_anim  ->  L__signEnd_ikBezier_anim  [sideSwap]'"""
+    if not dst:
+        return '{}  ->  --'.format(src)
+    return '{}  ->  {}  [{}]'.format(src, dst, rule or '?')
+
+
+def _mapping_summary(mapping, nHit, nTotal, rules):
+    """Auto splits matched by rule so order-only pairing can't hide behind 'N/N matched'."""
+    nMiss = nTotal - nHit
+    if mapping == 'Auto':
+        counts = ', '.join('{} {}'.format(
+            sum(1 for r in rules if r == rule), 'order-fallback' if rule == 'order' else rule)
+            for rule in _l_autoRules)
+        return 'Auto | {} matched: {} | {} missed'.format(nHit, counts, nMiss)
+    return '{} | {}/{} matched | {} missed'.format(mapping, nHit, nTotal, nMiss)
+
+
+def _preview_mapping_ruled(objects, mapping='Name', namespace='', dests=None):
+    """(pairs, nHit, rules): pairs are clip shortName → dest shortName (or None). Does not paste."""
+    found, found_rules = _match_destinations_ruled(objects, mapping, namespace, dests=dests)
     pairs = []
+    rules = []
     nHit = 0
-    for obj, dest in zip(objects, dests):
+    for obj, dest, rule in zip(objects, found or [], found_rules or []):
         src = obj.get('shortName') or obj.get('longName') or '--'
         dst = None
         if dest and mc.objExists(dest):
             dst = NAMES.get_base(dest)
             nHit += 1
         pairs.append((src, dst))
+        rules.append(rule if dst else None)
+    return pairs, nHit, rules
+
+
+def _preview_mapping(objects, mapping='Name', namespace='', dests=None):
+    """Clip shortName → dest shortName (or None) for the current mapping. Does not paste."""
+    pairs, nHit, _rules = _preview_mapping_ruled(objects, mapping, namespace, dests=dests)
     return pairs, nHit
+
+
+def _paste_channel(dest, attr, curveDat, layer_node, allow_blend, timeOffset, mode,
+                   plugOnly=False):
+    """Key one clip curve onto dest.attr (on layer_node, or the base/preferred layer when None).
+    Returns the key count, or None when skipped or failed (a warning is logged).
+    allow_blend: a dest driven by an animBlend node (already layered) is acceptable.
+    plugOnly: add just this plug to layer_node first, not every keyable attr of dest."""
+    if not attr or not curveDat:
+        return None
+    if not mc.attributeQuery(attr, node=dest, exists=True):
+        log.warning(log_msg('AnimClip.apply', 'Missing attr | {}.{}'.format(dest, attr)))
+        return None
+    driver = ATTR.get_driver(dest, attr, getNode=True, skipConversionNodes=True)
+    if driver and not ANIMCLIPCURVE.is_time_curve(driver):
+        ntype = ''
+        try:
+            ntype = mc.nodeType(driver) or ''
+        except Exception:
+            pass
+        if not (allow_blend and ntype.startswith('animBlend')):
+            log.warning(log_msg('AnimClip.apply',
+                                'Skip {}.{} | driver is {}'.format(dest, attr, ntype or driver)))
+            return None
+    try:
+        if plugOnly and layer_node:
+            ANIMCLIPCURVE.anim_layer_add_plug(layer_node, dest, attr)
+        ANIMCLIPCURVE.apply_to_plug(curveDat, dest, attr,
+                                    timeOffset=timeOffset, mode=mode,
+                                    animLayer=layer_node)
+    except Exception as err:
+        log.warning(log_msg('AnimClip.apply', '{}.{} | {}'.format(dest, attr, err)))
+        return None
+    return len(curveDat.get('keys') or [])
+
+
+def _fmt_static(value):
+    """Log text for a stored base static value (floats rounded to 4 places)."""
+    if isinstance(value, float):
+        return str(round(value, 4))
+    return str(value)
+
+
+def _paste_base_key(dest, attr, value, timeOffset):
+    """Key a clip's baseStatic value once on dest's base layer at timeOffset (flat tangents), before
+    its layers are keyed. Returns True when keyed. A dest base layer that is already keyed or driven
+    is left alone with a log line."""
+    if not attr or not mc.attributeQuery(attr, node=dest, exists=True):
+        log.warning(log_msg('AnimClip.apply', 'Missing attr | {}.{}'.format(dest, attr)))
+        return False
+    destShort = NAMES.get_base(dest)
+    state = ANIMCLIPCURVE.anim_layer_base_state(dest, attr)
+    if state == 'keyed':
+        log.info(_clip_log('paste {}.{} | base keyed on dest, kept'.format(destShort, attr)))
+        return False
+    if state != 'free':
+        log.info(_clip_log('paste {}.{} | base driven by a non-curve node on dest, kept'.format(
+            destShort, attr)))
+        return False
+    try:
+        ANIMCLIPCURVE.anim_layer_base_key(dest, attr, timeOffset, value)
+    except Exception as err:
+        log.warning(log_msg('AnimClip.apply', 'base key {}.{} | {}'.format(dest, attr, err)))
+        return False
+    log.info(_clip_log('paste {}.{} -> base key @{} {}'.format(
+        destShort, attr, _fmt_static(timeOffset), _fmt_static(value))))
+    return True
 
 
 class AnimClip(CGMDAT.data):
@@ -655,6 +1017,16 @@ class AnimClip(CGMDAT.data):
 
         objects = []
         nCurves = 0
+        nBase = 0
+        nLayerCurves = 0
+        l_capturedLayers = []
+        l_stack = ANIMCLIPCURVE.anim_layer_stack()
+        d_layerPlugs = {}
+        for layer in l_stack:
+            try:
+                d_layerPlugs[layer] = mc.animLayer(layer, query=True, attribute=True) or []
+            except Exception:
+                d_layerPlugs[layer] = []
         nSel = len(sel)
         _pb = _progress_begin(nSel, 'cgmAnimClip | Capture...') if nSel else None
         try:
@@ -666,32 +1038,104 @@ class AnimClip(CGMDAT.data):
                     log.warning(log_msg(_str_func, 'Capture cancelled'))
                     break
                 chans = []
-                for attr in ATTR.get_keyed(n) or []:
+                # Which stack layers hold which attrs of this node (layer-only attrs may not be
+                # reported by get_keyed, so they are unioned in below).
+                # One canonical key per plug: the REAL attr long name (_plug_real_name). get_keyed and
+                # the layer's attribute list name an aliased plug by its alias, and attributeQuery
+                # gives the real name, so raw name compares dropped aliased plugs' layer curves.
+                # The stored name stays what get_keyed reports (alias), or the layer's own listing
+                # for layer-only plugs.
+                d_layerAttrs = {}
+                d_layerName = {}
+                for layer in l_stack:
+                    hits = SEARCH.animLayer_attrs_get(layer, n, plugs=d_layerPlugs.get(layer))
+                    if not hits:
+                        continue
+                    reals = []
+                    for a in hits:
+                        real = _plug_real_name(n, a)
+                        if real not in reals:
+                            reals.append(real)
+                            d_layerName.setdefault(real, a)
+                    d_layerAttrs[layer] = reals
+                l_nodeLayers = [l for l in l_stack if l in d_layerAttrs]
+                attrs = list(ATTR.get_keyed(n) or [])
+                nKeyed = len(attrs)
+                l_attrReals = [_plug_real_name(n, a) for a in attrs]
+                for layer in l_nodeLayers:
+                    for real in d_layerAttrs[layer]:
+                        if real not in l_attrReals:
+                            l_attrReals.append(real)
+                            attrs.append(d_layerName[real])
+                log.info(_clip_log('capture node {} | keyed attrs {} | +{} layer-only | layers {}'.format(
+                    ident['shortName'], nKeyed, len(attrs) - nKeyed,
+                    l_nodeLayers or 'none')))
+                for attr in attrs:
+                    attr_real = _plug_real_name(n, attr)
                     driver = ATTR.get_driver(n, attr, getNode=True, skipConversionNodes=True)
                     if not driver:
                         continue
-                    if not ANIMCLIPCURVE.is_time_curve(driver):
+                    ntype = mc.nodeType(driver)
+                    base_node = None
+                    layer_nodes = []
+                    if ANIMCLIPCURVE.is_time_curve(driver):
+                        base_node = driver
+                    elif ntype.startswith('animBlend'):
+                        l_plugLayers = [l for l in l_nodeLayers if attr_real in d_layerAttrs[l]]
+                        base_node, layer_nodes = ANIMCLIPCURVE.anim_layer_curves_for_plug(
+                            n, attr, l_plugLayers)
+                    else:
                         log.warning(log_msg(_str_func,
                                             'Skip {}.{} | driver is {} (need time-based animCurve)'.format(
-                                                ident['shortName'], attr, mc.nodeType(driver))))
+                                                ident['shortName'], attr, ntype)))
                         continue
-                    dat = ANIMCLIPCURVE.snapshot(driver)
-                    if keyStartEnd:
-                        dat = ANIMCLIPCURVE.ensure_boundary_keys(dat, driver, start, end)
-                    dat = ANIMCLIPCURVE.slice_keys(dat, start, end)
-                    dat = ANIMCLIPCURVE.offset_keys(dat, start)
-                    if not dat or not dat.get('keys'):
+                    base_dat = None
+                    if base_node:
+                        base_dat = _capture_curve_dat(base_node, start, end, keyStartEnd)
+                    layer_dats = []
+                    l_info = ['base {} keys'.format(
+                        len(base_dat['keys']) if base_dat else 0)]
+                    for layer, crv in layer_nodes:
+                        ldat = _capture_curve_dat(crv, start, end, keyStartEnd)
+                        l_info.append('{} {} keys'.format(
+                            layer, len(ldat['keys']) if ldat else 0))
+                        if ldat:
+                            layer_dats.append({'layer': layer, 'curve': ldat})
+                            if layer not in l_capturedLayers:
+                                l_capturedLayers.append(layer)
+                    if not base_dat and not layer_dats:
+                        # layer membership is node-wide (all keyable attrs), most plugs are empty
+                        log.debug(_clip_log('capture plug {}.{} | driver {} | no keys in range'.format(
+                            ident['shortName'], attr, ntype)))
                         continue
-                    chans.append({
+                    _aliasText = '' if attr_real == attr else ' (alias of {})'.format(attr_real)
+                    log.info(_clip_log('capture plug {}.{}{} | driver {} | {}'.format(
+                        ident['shortName'], attr, _aliasText, ntype, ' | '.join(l_info))))
+                    ch = {
                         'attr': attr,
                         'plug': '{}.{}'.format(ident['shortName'], attr),
-                        'curve': dat,
-                    })
+                    }
+                    if not base_dat:
+                        # layer-only plug: the base layer's static value (read from the animBlend
+                        # chain, not the plug) is what the layers sit on; None if not static
+                        base_static = ANIMCLIPCURVE.anim_layer_base_static(n, attr)
+                        if base_static is not None:
+                            ch['baseStatic'] = base_static
+                            log.info(_clip_log('capture plug {}.{} | base static {}'.format(
+                                ident['shortName'], attr, _fmt_static(base_static))))
+                    if base_dat:
+                        ch['curve'] = base_dat
+                        nBase += 1
+                    if layer_dats:
+                        ch['layers'] = layer_dats
+                        nLayerCurves += len(layer_dats)
+                    chans.append(ch)
                 ident['channels'] = chans
                 nCurves += len(chans)
                 objects.append(ident)
         finally:
             _progress_end(_pb)
+        clip['animLayers'] = ANIMCLIPCURVE.anim_layer_dat(l_capturedLayers)
         clip['objects'] = objects
         self.dat = clip
 
@@ -700,9 +1144,13 @@ class AnimClip(CGMDAT.data):
             extra += ' | includeStatic'
         if keyStartEnd:
             extra += ' | keyStartEnd'
+        l_clipLayers = [e['name'] for e in clip['animLayers']]
+        log.info(_clip_log('capture done | {} nodes | {} channels | {} base curves | {} layer curves | layers {} | {}-{}{}'.format(
+            len(sel), nCurves, nBase, nLayerCurves, l_clipLayers or 'none',
+            start, end, extra)))
         if nCurves:
             log.info(log_msg(_str_func, '{} objects | {} curves | {}-{}{}'.format(
-                len(sel), nCurves, start, end, extra)))
+                len(sel), nBase + nLayerCurves, start, end, extra)))
         else:
             log.info(log_msg(_str_func,
                              '{} objects | 0 curves | {}-{}{} (no time-based keys in range)'.format(
@@ -711,7 +1159,7 @@ class AnimClip(CGMDAT.data):
 
     def apply(self, atFrame=None, mode='Replace', mapping='Name', layer=None,
               layerOverride=None, dests=None):
-        """Paste clip keys onto matched dest.attr at atFrame. Replace/Merge/Insert. Auto/Name/Index plus Pose match methods. Dest list is selection, or Name map if nothing is selected, unless dests is a list (empty list = no dests). layer is Base or a Maya animLayer (created if missing; dests are added to the layer, then keyed). layerOverride True=Override / False=Additive is applied only when the layer is created."""
+        """Paste clip keys onto matched dest.attr at atFrame. Replace/Merge/Insert. Auto/Name/Index plus Pose match methods. Dest list is selection, or Name map if nothing is selected, unless dests is a list (empty list = no dests). layer is Base, a Maya animLayer (created if missing; dests are added to the layer, then keyed), or 'From Clip' (recreate the clip's animLayers, base curves go to the base layer, each layer curve to its own layer). layerOverride True=Override / False=Additive is applied only when a single named layer is created. Destination mapping is the same for every layer mode."""
         _str_func = 'AnimClip.apply'
         log.debug(log_start(_str_func))
         clip = self.dat or {}
@@ -720,6 +1168,10 @@ class AnimClip(CGMDAT.data):
             log.warning(log_msg(_str_func, 'No clip objects to paste'))
             return 0
         mode = mode or 'Replace'
+        fromClip = _is_apply_layer_clip(layer)
+        layerLabel = _APPLY_LAYER_CLIP if fromClip else (layer or _APPLY_LAYER_BASE)
+        if fromClip:
+            layer = None
         if layer and str(layer).strip().lower() == 'new':
             log.warning(log_msg(_str_func, 'Layer New is UI-only; pass a layer name'))
             return 0
@@ -727,10 +1179,21 @@ class AnimClip(CGMDAT.data):
             _slider = SEARCH.get_time('slider') or [1, 24]
             atFrame = _slider[0]
         timeOffset = float(atFrame) if clip.get('relative') else 0.0
-        dests = _match_destinations(objects, mapping, clip.get('namespace') or '',
-                                   dests=dests)
+        dests, destRules = _match_destinations_ruled(objects, mapping, clip.get('namespace') or '',
+                                                     dests=dests)
+        log.info(_clip_log('paste map | {}'.format(_mapping_summary(
+            mapping or 'Name', sum(1 for d in dests if d), len(objects), destRules))))
+        for obj, dest, rule in zip(objects, dests, destRules):
+            log.info(_clip_log('paste map | {}'.format(_mapping_row_text(
+                obj.get('shortName') or obj.get('longName') or '--',
+                NAMES.get_base(dest) if dest else None, rule))))
+        clipLayers = (clip.get('animLayers') or []) if fromClip else []
         mc.undoInfo(openChunk=True)
         try:
+            log.info(_clip_log('paste start | clip v{} | layer {} | clip layers {} | {} at {} | {}'.format(
+                clip.get('version', 1), layerLabel,
+                [e.get('name') for e in (clip.get('animLayers') or [])] or 'none',
+                mode, atFrame, mapping)))
             layer_node = ANIMCLIPCURVE.ensure_anim_layer(layer, override=layerOverride)
             if layer_node:
                 dest_ok = []
@@ -742,63 +1205,117 @@ class AnimClip(CGMDAT.data):
                     if not SEARCH.animLayer_contains(layer_node, d):
                         log.warning(log_msg(_str_func,
                                             'Not on animLayer {} | {}'.format(layer_node, d)))
-            nApplied = 0
-            nTotal = _clip_curve_count(clip)
-            _pb = _progress_begin(nTotal, 'cgmAnimClip | Paste...') if nTotal else None
-            iStep = 0
-            try:
-                for obj, dest in zip(objects, dests):
-                    name = obj.get('shortName') or obj.get('longName') or '--'
-                    chans = obj.get('channels') or []
-                    destShort = NAMES.get_base(dest) if dest else name
-                    if not dest or not mc.objExists(dest):
-                        log.warning(log_msg(_str_func, 'No match | {}'.format(name)))
-                        iStep += len(chans)
-                        if _progress_tick(_pb, iStep, nTotal,
-                                          'cgmAnimClip | Paste {0}/{1} | skip {2}'.format(
-                                              iStep, nTotal, name)):
-                            log.warning(log_msg(_str_func, 'Paste cancelled'))
-                            break
-                        continue
+
+            # From Clip: create the clip layers first, in stack order (parents precede children)
+            d_layerNodes = {}
+            for entry in clipLayers:
+                name = entry.get('name')
+                if not name:
+                    continue
+                parentNode = d_layerNodes.get(entry.get('parent'))
+                node, existed = ANIMCLIPCURVE.anim_layer_ensure_from_dat(entry, parentNode)
+                if not node:
+                    log.warning(_clip_log('paste layer {} | could not create'.format(name)))
+                    continue
+                d_layerNodes[name] = node
+                try:
+                    kind = 'override' if mc.animLayer(node, query=True, override=True) else 'additive'
+                    weight = round(float(mc.getAttr('{}.weight'.format(node))), 4)
+                except Exception:
+                    kind, weight = '?', '?'
+                log.info(_clip_log('paste layer {} | {} | {} | weight {}'.format(
+                    node, 'existing' if existed else 'created', kind, weight)))
+
+            # Work list: base curves first, then each layer's curves
+            l_base = []
+            l_layer = []
+            l_static = []
+            nSkipped = 0
+            nLayerSkipped = 0
+            for obj, dest in zip(objects, dests):
+                name = obj.get('shortName') or obj.get('longName') or '--'
+                chans = obj.get('channels') or []
+                if not dest or not mc.objExists(dest):
+                    log.warning(log_msg(_str_func, 'No match | {}'.format(name)))
                     for ch in chans:
-                        iStep += 1
-                        attr = ch.get('attr')
-                        curveDat = ch.get('curve')
-                        if _progress_tick(_pb, iStep, nTotal,
-                                          'cgmAnimClip | Paste {0}/{1} | {2}.{3}'.format(
-                                              iStep, nTotal, destShort, attr or '--')):
-                            log.warning(log_msg(_str_func, 'Paste cancelled'))
-                            return nApplied
-                        if not attr or not curveDat:
+                        nSkipped += (1 if ch.get('curve') else 0) + len(ch.get('layers') or [])
+                    continue
+                for ch in chans:
+                    attr = ch.get('attr')
+                    if ch.get('curve'):
+                        l_base.append((dest, attr, None, ch['curve']))
+                    elif fromClip and ch.get('baseStatic') is not None and ch.get('layers'):
+                        l_static.append((dest, attr, ch['baseStatic']))
+                    for le in ch.get('layers') or []:
+                        if fromClip and le.get('curve') and le.get('layer'):
+                            l_layer.append((dest, attr, le['layer'], le['curve']))
+                        else:
+                            nLayerSkipped += 1
+            if nLayerSkipped:
+                log.warning(_clip_log('paste | skipped {} layer curve(s) | Layer is {} (use {} to paste them)'.format(
+                    nLayerSkipped, layerLabel, _APPLY_LAYER_CLIP)))
+            work = l_base + l_layer
+
+            nStatic = 0
+            nBase = 0
+            nLayerCurves = 0
+            nTotal = len(l_static) + len(work)
+            _pb = _progress_begin(nTotal, 'cgmAnimClip | Paste...') if nTotal else None
+            try:
+                # Layer-only plugs: key the clip's base value before any layer is keyed
+                bCancelled = False
+                for iStatic, (dest, attr, value) in enumerate(l_static, 1):
+                    if _progress_tick(_pb, iStatic, nTotal,
+                                      'cgmAnimClip | Base key {0}/{1} | {2}.{3}'.format(
+                                          iStatic, nTotal, NAMES.get_base(dest), attr or '--')):
+                        log.warning(log_msg(_str_func, 'Paste cancelled'))
+                        bCancelled = True
+                        break
+                    if _paste_base_key(dest, attr, value, timeOffset):
+                        nStatic += 1
+                if bCancelled:
+                    work = []
+                for iStep, (dest, attr, layerName, curveDat) in enumerate(work, len(l_static) + 1):
+                    destShort = NAMES.get_base(dest)
+                    if _progress_tick(_pb, iStep, nTotal,
+                                      'cgmAnimClip | Paste {0}/{1} | {2}.{3}'.format(
+                                          iStep, nTotal, destShort, attr or '--')):
+                        log.warning(log_msg(_str_func, 'Paste cancelled'))
+                        break
+                    if layerName is None:
+                        target = layer_node
+                        label = layer_node or 'BaseAnimation'
+                        allow_blend = fromClip or bool(layer_node)
+                    else:
+                        target = d_layerNodes.get(layerName)
+                        if not target:
+                            target = ANIMCLIPCURVE.ensure_anim_layer(layerName)
+                            if target:
+                                d_layerNodes[layerName] = target
+                        label = target or layerName
+                        allow_blend = True
+                        if not target:
+                            log.warning(_clip_log('paste {}.{} | no animLayer {}'.format(
+                                destShort, attr, layerName)))
+                            nSkipped += 1
                             continue
-                        if not mc.attributeQuery(attr, node=dest, exists=True):
-                            log.warning(log_msg(_str_func, 'Missing attr | {}.{}'.format(dest, attr)))
-                            continue
-                        driver = ATTR.get_driver(dest, attr, getNode=True, skipConversionNodes=True)
-                        if driver and not ANIMCLIPCURVE.is_time_curve(driver):
-                            ntype = ''
-                            try:
-                                ntype = mc.nodeType(driver) or ''
-                            except Exception:
-                                pass
-                            allow_blend = bool(layer_node) and ntype.startswith('animBlend')
-                            if not allow_blend:
-                                log.warning(log_msg(_str_func,
-                                                    'Skip {}.{} | driver is {}'.format(
-                                                        dest, attr, ntype or driver)))
-                                continue
-                        try:
-                            ANIMCLIPCURVE.apply_to_plug(curveDat, dest, attr,
-                                                        timeOffset=timeOffset, mode=mode,
-                                                        animLayer=layer_node)
-                            nApplied += 1
-                        except Exception as err:
-                            log.warning(log_msg(_str_func, '{}.{} | {}'.format(dest, attr, err)))
+                    nKeys = _paste_channel(dest, attr, curveDat, target, allow_blend,
+                                           timeOffset, mode,
+                                           plugOnly=layerName is not None)
+                    if nKeys is None:
+                        nSkipped += 1
+                        continue
+                    if layerName is None:
+                        nBase += 1
+                    else:
+                        nLayerCurves += 1
+                    log.info(_clip_log('paste {}.{} -> {} | {} keys'.format(
+                        destShort, attr, label, nKeys)))
             finally:
                 _progress_end(_pb)
-            extra = ' | {}'.format(layer_node) if layer_node else ''
-            log.info(log_msg(_str_func, '{} curves | {} at {} | {}{}'.format(
-                nApplied, mode, atFrame, mapping, extra)))
+            nApplied = nBase + nLayerCurves
+            log.info(_clip_log('paste done | {} base curves | {} layer curves | {} base keys | {} skipped | {} at {} | {} | layer {}'.format(
+                nBase, nLayerCurves, nStatic, nSkipped + nLayerSkipped, mode, atFrame, mapping, layerLabel)))
             return nApplied
         finally:
             mc.undoInfo(closeChunk=True)
@@ -820,9 +1337,15 @@ class ui(CGMDAT.ui):
     _datClass = AnimClip
 
     def reload(self):
+        import cgm.core.lib.animClip_dat as ANIMCLIPDAT
         reload_dependencies()
-        cgmGEN._reloadMod(__import__(__name__))
-        super().reload()
+        log.info(_clip_log('reload {}'.format(ANIMCLIPDAT.__name__)))
+        cgmGEN._reloadMod(ANIMCLIPDAT)
+        # _reloadMod only refreshes module functions; rebind so cgmGUI.reload builds the new class
+        self.__class__ = ANIMCLIPDAT.ui
+        super(ANIMCLIPDAT.ui, self).reload()
+        log.info(_clip_log('reload done'))
+        log.info(cgmGEN._str_subLine)
 
     def insert_init(self, *args, **kws):
         CGMDAT.ui.insert_init(self, *args, **kws)
@@ -943,7 +1466,7 @@ class ui(CGMDAT.ui):
                   l='Capture Animation',
                   ut='cgmUITemplate',
                   h=30,
-                  ann='Capture time-based curves on the selection over Start/End. Skips layers and blends.',
+                  ann='Capture time-based curves on the selection over Start/End, including animation layer curves (layer stack, override/additive, weight and mute are stored; a keyed layer weight is stored as its current value). Other blends and driven curves are skipped.',
                   c=lambda *a: mc.evalDeferred(cgmGEN.Callback(self.uiFunc_capture)))
 
     def uiFunc_capture_refresh_count(self):
@@ -1029,7 +1552,7 @@ class ui(CGMDAT.ui):
         mUI.MelSpacer(_rowL, w=5)
         mUI.MelLabel(_rowL, l='Layer')
         self.uiOM_applyLayer = mUI.MelOptionMenu(_rowL, useTemplate='cgmUITemplate',
-                                                 ann='Paste onto Base, a scene Animation Layer, or New (prompt for a name). Animation Layer Editor — not Display Layers.')
+                                                 ann='Paste onto Base, From Clip (recreate the clip animation layers and paste each curve into its layer; default when the clip has layers), a scene Animation Layer, or New (prompt for a name). Animation Layer Editor — not Display Layers.')
         _rowL.setStretchWidget(self.uiOM_applyLayer)
         self.uiOM_applyLayerKind = mUI.MelOptionMenu(_rowL, useTemplate='cgmUITemplate',
                                                     ann='When a new animation layer is created (New, or a missing name), make it Override or Additive. Existing layers keep their mode.')
@@ -1072,7 +1595,7 @@ class ui(CGMDAT.ui):
             pass
         if cur == _APPLY_LAYER_NEW:
             cur = _APPLY_LAYER_BASE
-        items = [_APPLY_LAYER_BASE, _APPLY_LAYER_NEW]
+        items = [_APPLY_LAYER_BASE, _APPLY_LAYER_CLIP, _APPLY_LAYER_NEW]
         try:
             items.extend(SEARCH.animLayers_get(includeBase=False) or [])
         except Exception:
@@ -1081,6 +1604,38 @@ class ui(CGMDAT.ui):
         pick = _option_menu_replace_items(menu, items, cur)
         if getattr(self, 'var_animClip_applyLayer', None) and pick and pick != _APPLY_LAYER_NEW:
             self.var_animClip_applyLayer.setValue(pick)
+
+    def uiFunc_apply_layer_default_for_clip(self, d):
+        """Pick From Clip in the Layer menu when a different clip with animLayers is shown;
+        fall back to Base if From Clip is picked and the clip has none. Runs once per clip,
+        so Check Mapping and other refreshes never override the user's pick."""
+        menu = getattr(self, 'uiOM_applyLayer', None)
+        if not menu:
+            return
+        names = tuple(e.get('name') for e in (d.get('animLayers') or []))
+        key = (names, d.get('date'), d.get('scene'), d.get('sourceStart'), d.get('sourceEnd'))
+        if key == getattr(self, '_applyLayerClipKey', None):
+            return
+        self._applyLayerClipKey = key
+        self.uiRefresh_apply_layer()
+        try:
+            cur = menu.getValue()
+        except Exception:
+            cur = None
+        pick = None
+        if names:
+            pick = _APPLY_LAYER_CLIP
+        elif cur == _APPLY_LAYER_CLIP:
+            pick = _APPLY_LAYER_BASE
+        if not pick or pick == cur:
+            return
+        try:
+            menu.setValue(pick, executeChangeCB=False)
+        except Exception:
+            return
+        if getattr(self, 'var_animClip_applyLayer', None):
+            self.var_animClip_applyLayer.setValue(pick)
+        log.info(_clip_log('layer menu -> {} | clip layers {}'.format(pick, list(names) or 'none')))
 
     def uiFunc_apply_layer_changed(self):
         menu = getattr(self, 'uiOM_applyLayer', None)
@@ -1119,7 +1674,7 @@ class ui(CGMDAT.ui):
         if not name:
             log.warning(log_msg(_str_func, 'No layer name'))
             return None
-        if name.lower() in ('new', 'base', 'baseanimation'):
+        if name.lower() in ('new', 'base', 'baseanimation', 'fromclip'):
             log.warning(log_msg(_str_func, 'Invalid layer name | {}'.format(name)))
             return None
         existed = False
@@ -1194,16 +1749,17 @@ class ui(CGMDAT.ui):
         if dests is not None and not dests:
             return log.warning(self._clip_empty_apply_msg())
         _sel = mc.ls(sl=True)
-        pairs, nHit = _preview_mapping(objects, mapping, ns, dests=dests)
+        pairs, nHit, rules = _preview_mapping_ruled(objects, mapping, ns, dests=dests)
         nMiss = len(objects) - nHit
+        nOrder = sum(1 for r in rules if r == 'order')
         self._mapPreview = [dst for _src, dst in pairs]
-        log.info(log_msg(_str_func, '{} | {}/{} matched | {} missed'.format(
-            mapping, nHit, len(objects), nMiss)))
-        for src, dst in pairs:
-            log.info(log_msg(_str_func, '{}  →  {}'.format(src, dst or '--')))
+        log.info(log_msg(_str_func, _mapping_summary(mapping, nHit, len(objects), rules)))
+        for (src, dst), rule in zip(pairs, rules):
+            log.info(log_msg(_str_func, _mapping_row_text(src, dst, rule)))
         self.uiUpdate_clip()
-        self.uiFunc_status('{}  {}/{} matched  |  {} missed'.format(
-            mapping, nHit, len(objects), nMiss))
+        self.uiFunc_status('{}  {}/{} matched{}  |  {} missed'.format(
+            mapping, nHit, len(objects),
+            ' ({} by order only)'.format(nOrder) if nOrder else '', nMiss))
         if _sel:
             mc.select(_sel)
 
@@ -1252,6 +1808,7 @@ class ui(CGMDAT.ui):
         d = (self.uiDat.dat if self.uiDat else None) or {}
         objects = d.get('objects') or []
         hasClip = bool(d) and self.uiDat.checkState()
+        self.uiFunc_apply_layer_default_for_clip(d)
         if getattr(self, 'uiFrame_contents', None):
             try:
                 self.uiFrame_contents(edit=True,
@@ -1266,21 +1823,26 @@ class ui(CGMDAT.ui):
             frames = '{} frames'.format(nFrames) if nFrames is not None else '-- frames'
             _ns = d.get('namespace') or ''
             if _ns:
-                _sum = '{}  |  {}  |  ns {}  |  {} controls  |  {} curves'.format(
+                _sum = '{}  |  {}  |  ns {}  |  {} controls  |  {}'.format(
                     _clip_name(self.uiDat, self._loadedFile),
                     frames,
                     _ns,
                     len(objects),
-                    _clip_curve_count(d))
+                    _clip_curves_text(d))
             else:
-                _sum = '{}  |  {}  |  {} controls  |  {} curves'.format(
+                _sum = '{}  |  {}  |  {} controls  |  {}'.format(
                     _clip_name(self.uiDat, self._loadedFile),
                     frames,
                     len(objects),
-                    _clip_curve_count(d))
+                    _clip_curves_text(d))
+            _layersText = _clip_layers_text(d)
+            if _layersText:
+                _sum += '  |  ' + _layersText
         else:
             _sum = 'No clip'
-        mUI.MelLabel(_row, label=_sum, align='left')
+        _sumAnn = _clip_layers_tooltip(d) if hasClip else ''
+        _sumKw = {'ann': _sumAnn} if _sumAnn else {}
+        mUI.MelLabel(_row, label=_sum, align='left', **_sumKw)
         _row.setStretchWidget(mUI.MelSeparator(_row))
         if hasClip:
             mUI.MelButton(_row, label='Set Slider', ut='cgmUITemplate',
@@ -1300,18 +1862,22 @@ class ui(CGMDAT.ui):
 
         for i, obj in enumerate(objects):
             name = obj.get('shortName') or obj.get('longName') or '--'
-            nCurves = len(obj.get('channels') or [])
+            nCurves = _obj_curve_count(obj)
+            _nLayer = _obj_layer_curve_count(obj)
+            _curvesText = '{} curves'.format(nCurves)
+            if _nLayer:
+                _curvesText += ' ({} layer)'.format(_nLayer)
             _preview = getattr(self, '_mapPreview', None)
             if _preview is not None and i < len(_preview):
                 _dst = _preview[i]
                 if _dst:
-                    _label = '{}  →  {}          {} curves'.format(
-                        name, _dst, nCurves)
+                    _label = '{}  →  {}          {}'.format(
+                        name, _dst, _curvesText)
                 else:
-                    _label = '[x] {}  →  --          {} curves'.format(
-                        name, nCurves)
+                    _label = '[x] {}  →  --          {}'.format(
+                        name, _curvesText)
             else:
-                _label = '{}          {} curves'.format(name, nCurves)
+                _label = '{}          {}'.format(name, _curvesText)
             if MATH.is_even(i):
                 _header = CGMUI.guiButtonColor
             else:
@@ -1334,11 +1900,15 @@ class ui(CGMDAT.ui):
                 for ch in channels:
                     attr = ch.get('attr') or ch.get('plug') or '--'
                     nKeys = len((ch.get('curve') or {}).get('keys') or [])
+                    _keyLabel = '{} keys'.format(nKeys)
+                    for _le in ch.get('layers') or []:
+                        _keyLabel += '  |  {} {}'.format(
+                            _le.get('layer'), len((_le.get('curve') or {}).get('keys') or []))
                     _r = mUI.MelHSingleStretchLayout(_col, bgc=_bgc, padding=5)
                     mUI.MelSpacer(_r, w=15)
                     mUI.MelLabel(_r, label=attr)
                     _r.setStretchWidget(mUI.MelSeparator(_r))
-                    mUI.MelLabel(_r, label='{} keys'.format(nKeys))
+                    mUI.MelLabel(_r, label=_keyLabel)
                     mUI.MelSpacer(_r, w=10)
                     _r.layout()
             _r = mUI.MelHLayout(_col, padding=5, bgc=_bgc)

@@ -438,3 +438,21 @@ l_sceneTrashEndMatch = ('_batch.py', '_MRSbatch.py')
 # Extensions longer than 3 chars that start with ma/mb are Maya temp/backup files,
 # except these real extensions.
 l_sceneTrashExtMask = ('max', 'mab', 'markdown', 'mapping')
+
+#>>>Scene rename
+#=================================================================
+# Characters that bound a whole-name token in a Scene file/folder basename
+# (hero_rig_v001.ma -> tokens hero / rig / v001 / ma). Consumer: cgmPy.os_Utils.plan_rename_in_path
+str_sceneRenameTokenDelims = '_-.'
+
+#>>>Side tokens
+#=================================================================
+# Side tokens that trade places when a control is mirrored (L_arm <-> R_arm, left <-> right).
+# Built from d_shortNames so the short forms stay in one place. Consumer: animClip_dat Auto mapping.
+d_sideTokenSwap = {}
+for _l, _r in ((d_shortNames['left'], d_shortNames['right']),
+               (d_shortNames['left'].lower(), d_shortNames['right'].lower()),
+               ('left', 'right'),
+               ('Left', 'Right')):
+    d_sideTokenSwap[_l] = _r
+    d_sideTokenSwap[_r] = _l

@@ -150,7 +150,47 @@ def animLayer_contains(layer_name, obj, attr=None):
             return True
         if attr_part in attr_names:
             return True
+        # the layer may list an aliasAttr (rigScale) while attr is the real name (scaleX), or the reverse
+        try:
+            if mc.attributeQuery(attr_part, node=node_part, longName=True) in attr_names:
+                return True
+        except Exception:
+            pass
     return False
+
+
+def animLayer_attrs_get(layer_name, obj, plugs=None):
+    """Attr names (as the layer lists them) of obj that are members of the animLayer.
+    plugs: optional cached `animLayer -q -attribute` result, so a caller scanning many
+    objects queries the layer once. Same node matching as animLayer_contains."""
+    if not layer_name or not obj:
+        return []
+    if plugs is None:
+        try:
+            plugs = mc.animLayer(layer_name, query=True, attribute=True) or []
+        except Exception:
+            return []
+    if not plugs:
+        return []
+    obj_names = set()
+    try:
+        obj_names.add((mc.ls(obj, shortNames=True) or [obj])[0])
+    except Exception:
+        pass
+    try:
+        obj_names.add((mc.ls(obj, long=True) or [obj])[0])
+    except Exception:
+        pass
+    obj_names.add(str(obj).split('|')[-1])
+    found = []
+    for plug in plugs:
+        node_part, _, attr_part = str(plug).partition('.')
+        node_short = node_part.split('|')[-1]
+        if node_part not in obj_names and node_short not in obj_names:
+            continue
+        if attr_part and attr_part not in found:
+            found.append(attr_part)
+    return found
 
 
 def get_nodeTagInfo(node = None, tag = None):

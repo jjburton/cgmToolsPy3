@@ -833,10 +833,17 @@ def buildRow_layout_settings(parent):
         parent=_row, minValue=1, value=_cols_val, width=40,
         annotation='Grid column count',
         changeCommand=cgmGEN.Callback(uiFunc_layout_commit_int, 'columns'))
+    _row.setStretchWidget(mUI.MelSeparator(_row))
     mc.button(
         parent=_row, l='Guess', ut='cgmUITemplate',
         c=cgmGEN.Callback(uiFunc_layout_guess),
         ann=ARRANGE._d_arrangeLine_ann.get('layoutGuess'))
+    mUI.MelSpacer(_row, w=5)
+    _row.layout()
+
+    # Second row so Pad + origin radios do not set the toolbox window width (see buildRows_ratio_arrange)
+    _row = mUI.MelHSingleStretchLayout(parent, ut='cgmUISubTemplate', padding=5)
+    mUI.MelSpacer(_row, w=5)
     mUI.MelLabel(_row, l='Pad:')
     _d_layout_fields['padding'] = mc.floatField(
         parent=_row, minValue=0.0, value=_pad_val, precision=3, width=56,

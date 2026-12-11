@@ -4690,8 +4690,13 @@ def rig_frame(self):
                             ml_fkJoints, ml_ikJoints, ml_blendJoints,
                             driver=mPlug_FKIK.p_combinedName,
                             l_constraints=['parent'])
+                        # IK head joint is a child of headIK / IK control, so its local scale is 1;
+                        # the scale blend reads that control's scale instead (segment.py ml_ikScaleUse).
+                        self.ml_ikScaleUse = copy.copy(ml_ikJoints)
+                        self.ml_ikScaleUse[-1] = (
+                            mHeadIK if _b_headIkSeparate else mIKControl)
                         RIGCONSTRAINT.blendChainsScaleByAttr(
-                            ml_fkJoints, ml_ikJoints, ml_blendJoints,
+                            ml_fkJoints, self.ml_ikScaleUse, ml_blendJoints,
                             driver=mPlug_FKIK.p_combinedName)
                         if (mHeadIK
                                 and not (

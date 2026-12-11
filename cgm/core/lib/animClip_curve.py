@@ -20,6 +20,7 @@ except ImportError:
 
 from cgm.core import cgm_General as cgmGEN
 import cgm.core.lib.search_utils as SEARCH
+import cgm.core.lib.attribute_utils as ATTR
 
 logging.basicConfig()
 log = logging.getLogger(__name__)
@@ -484,12 +485,12 @@ def anim_layer_add_plug(layer, node, attr):
         if long_attr != attr:
             plugs.append('{}.{}'.format(n, long_attr))
     existing = mc.animLayer(layer, q=True, attribute=True) or []
-    if any(p in existing for p in plugs):
+    if any(p in existing for p in plugs) or SEARCH.animLayer_contains(layer, node, attr=attr):
         return
     last_err = None
     for p in plugs:
         try:
-            mc.animLayer(layer, e=True, addAttribute=p)
+            mc.animLayer(layer, e=True, attribute=p)
             return
         except Exception as err:
             last_err = err
@@ -581,6 +582,218 @@ def anim_layer_pop(state):
                 pass
 
 
+def anim_layer_root():
+    """Root (base) animLayer name, usually BaseAnimation. None when the scene has no layers."""
+    try:
+        return mc.animLayer(query=True, root=True) or None
+    except Exception:
+        return None
+
+
+def plug_is_layered(node, attr):
+    """True when node.attr is driven by an animBlend* node (it is a member of an animLayer)."""
+    driver = ATTR.get_driver(node, attr, getNode=True, skipConversionNodes=True)
+    if not driver:
+        return False
+    try:
+        return str(mc.nodeType(driver)).startswith('animBlend')
+    except Exception:
+        return False
+
+
+def anim_layer_base_input(node, attr):
+    """(inputPlug, sourcePlug) of the base layer on a layered node.attr, or (None, None).
+    Walks the animBlend chain down through each blend's inputA (the layers below) to the bottom
+    blend node. inputPlug is that blend's base input (inputA, or inputAX/Y/Z on the rotation blend);
+    sourcePlug is what feeds it (the base animCurve output) or None when the base layer is static."""
+    if not plug_is_layered(node, attr):
+        return None, None
+    out = ATTR.get_driver(node, attr, skipConversionNodes=True)
+    seen = set()
+    while out and out not in seen:
+        seen.add(out)
+        blend, _, outAttr = str(out).rpartition('.')
+        if not blend or not outAttr.startswith('output'):
+            return None, None
+        inPlug = '{}.inputA{}'.format(blend, outAttr[len('output'):])
+        if not mc.objExists(inPlug):
+            return None, None
+        src = mc.listConnections(inPlug, source=True, destination=False,
+                                 skipConversionNodes=True, plugs=True) or []
+        if not src:
+            return inPlug, None
+        if str(mc.nodeType(src[0].split('.')[0])).startswith('animBlend'):
+            out = src[0]
+            continue
+        return inPlug, src[0]
+    return None, None
+
+
+def anim_layer_base_static(node, attr):
+    """Base layer's static value on a layered node.attr, read from the animBlend chain's base input
+    (getAttr on the plug itself returns the blended result). None when the plug is not layered or
+    the base layer is keyed / driven."""
+    inPlug, src = anim_layer_base_input(node, attr)
+    if not inPlug or src:
+        return None
+    return mc.getAttr(inPlug)
+
+
+def anim_layer_base_state(node, attr):
+    """What the base layer of node.attr holds: 'keyed' (a time curve drives it), 'free' (static,
+    nothing drives it: safe to key) or 'skipped' (driven by something that is not a time curve).
+    A layered plug reads the bottom animBlend base input; a plain plug reads its driver."""
+    if plug_is_layered(node, attr):
+        inPlug, src = anim_layer_base_input(node, attr)
+        if not inPlug:
+            return 'skipped'
+        if not src:
+            return 'free'
+        return 'keyed' if is_time_curve(src.split('.')[0]) else 'skipped'
+    driver = ATTR.get_driver(node, attr, getNode=True, skipConversionNodes=True)
+    if driver:
+        return 'keyed' if is_time_curve(driver) else 'skipped'
+    return 'free'
+
+
+def anim_layer_base_key(node, attr, time, value):
+    """Key one flat-tangent key at `time` on the base layer of node.attr. A layered plug keys the
+    bottom animBlend base input directly (keying the plug itself compensates for the layers above
+    and stores a shifted value); a plain plug is keyed as is, and a later animLayer add keeps that
+    curve as the base. Caller checks anim_layer_base_state == 'free' first. Returns the key's plug."""
+    plug = '{}.{}'.format(node, attr)
+    if plug_is_layered(node, attr):
+        plug = anim_layer_base_input(node, attr)[0]
+        if not plug:
+            raise ValueError('No base input on {}.{}'.format(node, attr))
+    mc.setKeyframe(plug, time=time, value=value)
+    mc.keyTangent(plug, time=(time, time), edit=True, inTangentType='flat', outTangentType='flat')
+    return plug
+
+
+def anim_layer_stack():
+    """Non-base animLayer names, bottom to top, depth first (a parent precedes its children).
+    Order follows `animLayer -q -children` from the root; verify in Maya that it is bottom to top."""
+    ordered = []
+    seen = set()
+
+    def _walk(layer):
+        try:
+            kids = mc.animLayer(layer, query=True, children=True) or []
+        except Exception:
+            kids = []
+        for k in kids:
+            if k in seen:
+                continue
+            seen.add(k)
+            if not is_base_anim_layer(k):
+                ordered.append(k)
+            _walk(k)
+
+    root = anim_layer_root()
+    if root:
+        _walk(root)
+    return ordered
+
+
+def _anim_layer_parent(layer):
+    """Parent animLayer name, or None when the parent is the base layer."""
+    try:
+        parent = mc.animLayer(layer, query=True, parent=True)
+    except Exception:
+        return None
+    if isinstance(parent, (list, tuple)):
+        parent = parent[0] if parent else None
+    if not parent or is_base_anim_layer(parent):
+        return None
+    return parent
+
+
+def anim_layer_dat(names):
+    """Clip-level animLayers entries for the named layers plus their ancestors,
+    in stack order: [{name, override, weight, mute, parent}]. BaseAnimation is skipped.
+    A keyed weight is stored as its current static value (warned, no weight curve)."""
+    _str_func = 'anim_layer_dat'
+    stack = anim_layer_stack()
+    parents = dict((l, _anim_layer_parent(l)) for l in stack)
+    keep = set()
+    for name in names or []:
+        cur = name
+        while cur and cur not in keep and cur in parents:
+            keep.add(cur)
+            cur = parents.get(cur)
+    out = []
+    for layer in stack:
+        if layer not in keep:
+            continue
+        weight = 1.0
+        try:
+            weight = float(mc.getAttr('{}.weight'.format(layer)))
+        except Exception:
+            pass
+        try:
+            if mc.listConnections('{}.weight'.format(layer), source=True, destination=False):
+                log.warning('cgmAnimClip | capture layer {} | weight is keyed, stored static {} (no weight curve)'.format(
+                    layer, round(weight, 4)))
+        except Exception:
+            pass
+        parent = parents.get(layer)
+        out.append({
+            'name': layer,
+            'override': bool(mc.animLayer(layer, query=True, override=True)),
+            'weight': weight,
+            'mute': bool(mc.animLayer(layer, query=True, mute=True)),
+            'parent': parent if parent in keep else None,
+        })
+    return out
+
+
+def anim_layer_ensure_from_dat(entry, parentNode=None):
+    """Return (animLayer node, existed) for a clip animLayers entry. Override, weight, mute and
+    parent are applied only when the layer is created here; an existing layer is left alone."""
+    name = entry.get('name')
+    existed = False
+    try:
+        existed = bool(name and mc.objExists(name) and mc.nodeType(name) == 'animLayer')
+    except Exception:
+        existed = False
+    node = ensure_anim_layer(name, override=entry.get('override'))
+    if node and not existed:
+        try:
+            mc.animLayer(node, edit=True, weight=float(entry.get('weight', 1.0)))
+        except Exception as err:
+            log.warning(log_msg('anim_layer_ensure_from_dat', '{} weight | {}'.format(node, err)))
+        try:
+            mc.animLayer(node, edit=True, mute=bool(entry.get('mute', False)))
+        except Exception as err:
+            log.warning(log_msg('anim_layer_ensure_from_dat', '{} mute | {}'.format(node, err)))
+        if parentNode:
+            try:
+                mc.animLayer(node, edit=True, parent=parentNode)
+            except Exception as err:
+                log.warning(log_msg('anim_layer_ensure_from_dat',
+                                    '{} parent {} | {}'.format(node, parentNode, err)))
+    return node, existed
+
+
+def anim_layer_curves_for_plug(node, attr, layers):
+    """Curve nodes behind a layered plug: (base_curve, [(layer, curve), ...]).
+    base_curve is the root layer's curve (None if the base is static); layers is the
+    candidate list, queried with findCurveForPlug. Only time-based animCurves are returned."""
+    base = None
+    root = anim_layer_root()
+    if root:
+        found = anim_layer_curve_for_plug(root, node, attr)
+        if found and is_time_curve(found):
+            base = found
+    per_layer = []
+    for layer in layers or []:
+        found = anim_layer_curve_for_plug(layer, node, attr)
+        if found and is_time_curve(found):
+            per_layer.append((layer, found))
+    return base, per_layer
+
+
 def _shift_keys_after(node, attr, after_time, delta, animLayer=None):
     """Move keys on node.attr that are strictly after after_time by delta. No-op if none.
     Caller must prefer the target animLayer so keyframe hits that layer, not Base."""
@@ -643,8 +856,12 @@ def apply_to_plug(dat, node, attr, timeOffset=0.0, mode='replace', animLayer=Non
         if keys:
             kt_obj = node
             kt_kw = {'attribute': attr}
-            if layer_node:
-                layer_curve = anim_layer_curve_for_plug(layer_node, node, attr)
+            # Base paste onto an already layered plug: tangents/infinity go on the root layer's curve
+            tangent_layer = layer_node
+            if not tangent_layer and plug_is_layered(node, attr):
+                tangent_layer = anim_layer_root()
+            if tangent_layer:
+                layer_curve = anim_layer_curve_for_plug(tangent_layer, node, attr)
                 if layer_curve:
                     kt_obj = layer_curve
                     kt_kw = {}

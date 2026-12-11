@@ -32,6 +32,7 @@ from cgm.core.cgmPy import validateArgs as cgmValid
 from cgm.core.cgmPy import path_Utils as cgmPath
 PATH = cgmPath
 from cgm.core import cgm_General as cgmGEN
+import cgm.core.lib.shared_data as SHARED
 
 #from cgm.lib.zoo.zooPy.path import Path
 #import cgm.lib.zoo.zooPy.path as zooPath
@@ -762,12 +763,12 @@ def rename_filesInPath(path = None, search = '', replace = '', test = False):
     _str_func = 'find_tmpFiles'
     #_b_debug = log.isEnabledFor(logging.DEBUG)
     
-    if not search and replace:
+    if not search or not replace:
         raise ValueError(log_msg(_str_func,"Must have search and replace"))
-    
+
     _path = PATH.Path(path)
     _base = _path.split()[-1]
-    
+
     l_files = []
     
     log.info("|{0}| >> Checking base: {1} | path: {2}".format(_str_func,_base,_path))
@@ -822,6 +823,148 @@ def rename_filesInPath(path = None, search = '', replace = '', test = False):
                     
 
     return
+
+
+def _rename_token_regex(search):
+    """Regex matching `search` only as a whole token (bounded by SHARED.str_sceneRenameTokenDelims)."""
+    _delims = re.escape(SHARED.str_sceneRenameTokenDelims)
+    return re.compile('(?<![^{0}]){1}(?![^{0}])'.format(_delims, re.escape(search)))
+
+
+def plan_rename_in_path(root = None, search = '', replace = '', rename_root = False):
+    """
+    Plan (no disk changes) a whole-token rename of every folder/file basename under root.
+
+    `search` matches only when bounded on the left by start-of-name or one of SHARED.str_sceneRenameTokenDelims
+    and on the right by one of them or end-of-name, so 'hero' never matches 'superhero' / 'hero2'.
+    Case-sensitive. New paths include every ancestor folder rename.
+
+    :param root: folder to walk
+    :param rename_root: also apply the rule to root's own basename
+    :returns: dict
+        file_pairs - [(old_abs, new_abs)] every file whose final path changes
+        dir_pairs - [(old_abs, new_abs)] every folder whose final path changes, deepest first
+        collisions - [new_abs] targets that already exist on disk (and are not moving away) or are targeted twice
+        root_old, root_new - root before / after
+        error - str or None
+    """
+    _out = {'file_pairs': [], 'dir_pairs': [], 'collisions': [], 'root_old': None, 'root_new': None, 'error': None}
+    if not search or not replace:
+        _out['error'] = 'Must have a current name and a new name'
+        return _out
+    if search == replace:
+        _out['error'] = 'New name must differ from the current name'
+        return _out
+    if search.lower() == replace.lower():
+        _out['error'] = ('Case-only rename is not supported (Windows paths are case-insensitive) - '
+                         'rename through an intermediate name')
+        return _out
+    if not root or not os.path.isdir(root):
+        _out['error'] = 'Not a directory: {0}'.format(root)
+        return _out
+
+    _root = os.path.normpath(root)
+    _regex = _rename_token_regex(search)
+
+    def _new_name(name):
+        return _regex.sub(lambda _m: replace, name)
+
+    _rootNew = _root
+    if rename_root:
+        _rootNew = os.path.join(os.path.dirname(_root), _new_name(os.path.basename(_root)))
+    _out['root_old'] = _root
+    _out['root_new'] = _rootNew
+
+    _d_newDir = {_root: _rootNew}
+    _dirPairs = []
+    _filePairs = []
+    if _rootNew != _root:
+        _dirPairs.append((_root, _rootNew))
+
+    # Top-down walk: a folder's final path is known before its children are visited.
+    for _walkRoot, _dirs, _files in os.walk(_root):
+        _curNew = _d_newDir[_walkRoot]
+        for _d in _dirs:
+            _old = os.path.join(_walkRoot, _d)
+            _new = os.path.join(_curNew, _new_name(_d))
+            _d_newDir[_old] = _new
+            if _new != _old:
+                _dirPairs.append((_old, _new))
+        for _f in _files:
+            _old = os.path.join(_walkRoot, _f)
+            _new = os.path.join(_curNew, _new_name(_f))
+            if _new != _old:
+                _filePairs.append((_old, _new))
+
+    _dirPairs.sort(key = lambda _pair: _pair[0].count(os.sep), reverse = True)
+
+    _movingAway = set(os.path.normcase(_o) for _o, _n in _filePairs + _dirPairs)
+    _seen = set()
+    _collisions = []
+    for _old, _new in _filePairs + _dirPairs:
+        _key = os.path.normcase(_new)
+        if _key in _seen or (os.path.exists(_new) and _key not in _movingAway):
+            _collisions.append(_new)
+        _seen.add(_key)
+
+    _out['file_pairs'] = _filePairs
+    _out['dir_pairs'] = _dirPairs
+    _out['collisions'] = _collisions
+    return _out
+
+
+def apply_rename_plan_disk(plan = None, file_pairs = None, progress_cb = None, cancel_cb = None):
+    """
+    Execute a plan_rename_in_path plan on disk (no Perforce): create the new folders, move files to their
+    final paths, then remove the emptied old folders (deepest first).
+
+    :param file_pairs: move only these (old, new) pairs instead of plan['file_pairs'] (the Perforce flow
+        passes its untracked / trash subset). Folder create/remove always uses plan['dir_pairs'].
+    :param progress_cb: progress_cb(index, total, old_path, new_path)
+    :param cancel_cb: cancel_cb() -> True stops before the next file; folders are then left alone
+    :returns: dict ok, moved [(old,new)], failed [(old,new,err)], cancelled, removed_dirs, leftover_dirs
+    """
+    _str_func = 'apply_rename_plan_disk'
+    _pairs = list(plan.get('file_pairs') or [] if file_pairs is None else file_pairs)
+    _dirPairs = list(plan.get('dir_pairs') or [])
+    _out = {'ok': True, 'moved': [], 'failed': [], 'cancelled': False, 'removed_dirs': [], 'leftover_dirs': []}
+
+    # Shallowest first (plan is deepest first); also keeps folders that hold no files.
+    for _old, _new in reversed(_dirPairs):
+        try:
+            os.makedirs(_new, exist_ok = True)
+        except OSError as err:
+            _out['ok'] = False
+            _out['failed'].append((_old, _new, str(err)))
+            return _out
+
+    _total = len(_pairs)
+    for _i, (_old, _new) in enumerate(_pairs):
+        if cancel_cb and cancel_cb():
+            _out['cancelled'] = True
+            return _out
+        if progress_cb:
+            progress_cb(_i + 1, _total, _old, _new)
+        try:
+            os.makedirs(os.path.dirname(_new), exist_ok = True)
+            os.rename(_old, _new)
+            _out['moved'].append((_old, _new))
+        except OSError as err:
+            log.error(log_msg(_str_func, "Failed: {0} -> {1} | {2}".format(_old, _new, err)))
+            _out['ok'] = False
+            _out['failed'].append((_old, _new, str(err)))
+
+    if not _out['ok']:
+        return _out
+
+    for _old, _new in _dirPairs:
+        try:
+            os.rmdir(_old)
+            _out['removed_dirs'].append(_old)
+        except OSError as err:
+            log.warning(log_msg(_str_func, "Old folder not removed (not empty?): {0} | {1}".format(_old, err)))
+            _out['leftover_dirs'].append(_old)
+    return _out
 
 
 def dup_dirsBelow(pathSource = None, pathTarget = None,  search = '', replace = '', test = False, skip = ['meta','.mayaSwatches']):

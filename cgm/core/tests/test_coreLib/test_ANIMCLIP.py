@@ -552,6 +552,232 @@ class Test_capture(unittest.TestCase):
         mc.animLayer('ac_clipLayer', e=True, mute=False)
         self.assertAlmostEqual(mc.getAttr(dst + '.translateX'), 9.0, places=3)
 
+    def _layered_src(self, name='ac_lyrSrc'):
+        src = mc.spaceLocator(name=name)[0]
+        mc.setKeyframe(src, attribute='translateX', time=0, value=0)
+        mc.setKeyframe(src, attribute='translateX', time=10, value=10)
+        mc.select(src)
+        lyr = mc.animLayer('ac_capLayer', override=False)
+        mc.animLayer(lyr, e=True, addSelectedObjects=True)
+        mc.animLayer(lyr, e=True, weight=0.5)
+        for l in ('BaseAnimation', lyr):
+            mc.animLayer(l, e=True, selected=False, preferred=False)
+        mc.animLayer(lyr, e=True, selected=True, preferred=True)
+        mc.setKeyframe(src, attribute='translateX', time=5, value=3)
+        return src, lyr
+
+    def test_capture_animLayer_curves(self):
+        src, lyr = self._layered_src()
+        clip = ANIMCLIPDAT.AnimClip()
+        clip.get(start=0, end=10, nodes=[src])
+        self.assertEqual(clip.dat['version'], 2)
+        self.assertEqual([e['name'] for e in clip.dat['animLayers']], [lyr])
+        self.assertFalse(clip.dat['animLayers'][0]['override'])
+        self.assertAlmostEqual(clip.dat['animLayers'][0]['weight'], 0.5)
+        ch = clip.dat['objects'][0]['channels'][0]
+        self.assertEqual(len(ch['curve']['keys']), 2)
+        self.assertEqual([(e['layer'], len(e['curve']['keys'])) for e in ch['layers']],
+                         [(lyr, 1)])
+
+    def test_paste_from_clip_recreates_layers(self):
+        src, lyr = self._layered_src()
+        clip = ANIMCLIPDAT.AnimClip()
+        clip.get(start=0, end=10, nodes=[src])
+        mc.delete(lyr)
+        dst = mc.spaceLocator(name='ac_lyrDst')[0]
+        n = clip.apply(atFrame=20, mode='Replace', mapping='Index', layer='From Clip',
+                       dests=[dst])
+        self.assertEqual(n, 2)
+        self.assertEqual(mc.nodeType(lyr), 'animLayer')
+        self.assertFalse(bool(mc.animLayer(lyr, q=True, override=True)))
+        self.assertAlmostEqual(mc.animLayer(lyr, q=True, weight=True), 0.5)
+        base = ANIMCLIPCURVE.anim_layer_curve_for_plug('BaseAnimation', dst, 'translateX')
+        by_time = {round(k['time'], 4): k['value']
+                   for k in ANIMCLIPCURVE.snapshot(base)['keys']}
+        self.assertEqual(sorted(by_time), [20.0, 30.0])
+        layer_curve = ANIMCLIPCURVE.anim_layer_curve_for_plug(lyr, dst, 'translateX')
+        by_time = {round(k['time'], 4): k['value']
+                   for k in ANIMCLIPCURVE.snapshot(layer_curve)['keys']}
+        self.assertEqual(sorted(by_time), [25.0])
+
+    def _layer_only_src(self, name='ac_lyrOnlySrc'):
+        """Control with a static base (tx 4, rx 30) and keys only on an additive layer."""
+        src = mc.spaceLocator(name=name)[0]
+        mc.setAttr(src + '.translateX', 4)
+        mc.setAttr(src + '.rotateX', 30)
+        mc.select(src)
+        lyr = mc.animLayer('ac_onlyLayer', override=False)
+        mc.animLayer(lyr, e=True, addSelectedObjects=True)
+        for l in ('BaseAnimation', lyr):
+            mc.animLayer(l, e=True, selected=False, preferred=False)
+        mc.animLayer(lyr, e=True, selected=True, preferred=True)
+        for a in ('translateX', 'rotateX'):
+            mc.setKeyframe(src, attribute=a, time=5, value=2)
+        return src, lyr
+
+    def test_capture_layer_only_plug_stores_base_static(self):
+        src, lyr = self._layer_only_src()
+        self.assertAlmostEqual(ANIMCLIPCURVE.anim_layer_base_static(src, 'translateX'), 4.0)
+        clip = ANIMCLIPDAT.AnimClip()
+        clip.get(start=0, end=10, nodes=[src])
+        chans = dict((c['attr'], c) for c in clip.dat['objects'][0]['channels'])
+        self.assertNotIn('curve', chans['translateX'])
+        self.assertAlmostEqual(chans['translateX']['baseStatic'], 4.0)
+        self.assertAlmostEqual(chans['rotateX']['baseStatic'], 30.0)
+
+    def test_capture_keyed_base_has_no_base_static(self):
+        src, lyr = self._layered_src()
+        clip = ANIMCLIPDAT.AnimClip()
+        clip.get(start=0, end=10, nodes=[src])
+        self.assertNotIn('baseStatic', clip.dat['objects'][0]['channels'][0])
+
+    def _aliased_src(self, name='ac_aliasSrc', layerOnly=False):
+        """Control whose scaleX is aliased to rigScale, with a keyed base (unless layerOnly) and an
+        additive layer holding keys on rigScale and scaleY."""
+        src = mc.spaceLocator(name=name)[0]
+        mc.aliasAttr('rigScale', src + '.scaleX')
+        if not layerOnly:
+            mc.setKeyframe(src, attribute='rigScale', time=0, value=1)
+            mc.setKeyframe(src, attribute='scaleY', time=0, value=1)
+        mc.select(src)
+        lyr = mc.animLayer('ac_aliasLayer', override=False)
+        mc.animLayer(lyr, e=True, addSelectedObjects=True)
+        for l in ('BaseAnimation', lyr):
+            mc.animLayer(l, e=True, selected=False, preferred=False)
+        mc.animLayer(lyr, e=True, selected=True, preferred=True)
+        for a in ('rigScale', 'scaleY'):
+            mc.setKeyframe(src, attribute=a, time=2, value=2)
+            mc.setKeyframe(src, attribute=a, time=6, value=3)
+        return src, lyr
+
+    def test_capture_aliased_attr_keeps_layer_curves(self):
+        src, lyr = self._aliased_src()
+        clip = ANIMCLIPDAT.AnimClip()
+        clip.get(start=0, end=10, nodes=[src])
+        chans = dict((c['attr'], c) for c in clip.dat['objects'][0]['channels'])
+        # one row per plug, stored under the alias get_keyed reports (no duplicate 'scaleX' row)
+        self.assertIn('rigScale', chans)
+        self.assertNotIn('scaleX', chans)
+        self.assertEqual(len(clip.dat['objects'][0]['channels']), len(chans))
+        for a in ('rigScale', 'scaleY'):
+            self.assertIn('curve', chans[a])
+            self.assertEqual([l['layer'] for l in chans[a]['layers']], [lyr])
+            self.assertEqual(len(chans[a]['layers'][0]['curve']['keys']), 2)
+        self.assertEqual(ANIMCLIPDAT._obj_curve_count(clip.dat['objects'][0]), 4)
+
+    def test_capture_aliased_layer_only_plug(self):
+        src, lyr = self._aliased_src('ac_aliasOnlySrc', layerOnly=True)
+        clip = ANIMCLIPDAT.AnimClip()
+        clip.get(start=0, end=10, nodes=[src])
+        chans = [c['attr'] for c in clip.dat['objects'][0]['channels']]
+        self.assertEqual(chans.count('rigScale'), 1)
+        self.assertNotIn('scaleX', chans)
+        ch = [c for c in clip.dat['objects'][0]['channels'] if c['attr'] == 'rigScale'][0]
+        self.assertNotIn('curve', ch)
+        self.assertEqual(len(ch['layers']), 1)
+        self.assertIn('baseStatic', ch)
+
+    def test_paste_aliased_attr_from_clip(self):
+        src, lyr = self._aliased_src()
+        clip = ANIMCLIPDAT.AnimClip()
+        clip.get(start=0, end=10, nodes=[src])
+        mc.delete(lyr)
+        dst = mc.spaceLocator(name='ac_aliasDst')[0]
+        mc.aliasAttr('rigScale', dst + '.scaleX')
+        clip.apply(atFrame=5, mode='Replace', mapping='Index', layer='From Clip', dests=[dst])
+        self.assertTrue(ANIMCLIPCURVE.plug_is_layered(dst, 'rigScale'))
+        self.assertTrue(SEARCH.animLayer_contains('ac_aliasLayer', dst, attr='rigScale'))
+        self.assertTrue(SEARCH.animLayer_contains('ac_aliasLayer', dst, attr='scaleX'))
+        crv = ANIMCLIPCURVE.anim_layer_curve_for_plug('ac_aliasLayer', dst, 'rigScale')
+        self.assertTrue(crv)
+        self.assertEqual(len(ANIMCLIPCURVE.snapshot(crv)['keys']), 2)
+        self.assertEqual(len(self._base_keys(dst, 'rigScale')), 1)
+
+    def _base_keys(self, node, attr):
+        base = ANIMCLIPCURVE.anim_layer_curve_for_plug('BaseAnimation', node, attr)
+        return ANIMCLIPCURVE.snapshot(base)['keys'] if base else []
+
+    def test_paste_from_clip_keys_base_at_paste_start(self):
+        src, lyr = self._layer_only_src()
+        clip = ANIMCLIPDAT.AnimClip()
+        clip.get(start=0, end=10, nodes=[src])
+        mc.delete(lyr)
+        dst = mc.spaceLocator(name='ac_lyrOnlyDst')[0]
+        mc.setAttr(dst + '.translateX', 1)
+        n = clip.apply(atFrame=12, mode='Replace', mapping='Index', layer='From Clip',
+                       dests=[dst])
+        self.assertEqual(n, 2)
+        for attr, val in (('translateX', 4.0), ('rotateX', 30.0)):
+            self.assertTrue(ANIMCLIPCURVE.plug_is_layered(dst, attr))
+            keys = self._base_keys(dst, attr)
+            self.assertEqual(len(keys), 1)
+            self.assertAlmostEqual(keys[0]['time'], 12.0)
+            self.assertAlmostEqual(keys[0]['value'], val)
+            self.assertEqual(keys[0]['inTangentType'], 'flat')
+            self.assertEqual(keys[0]['outTangentType'], 'flat')
+        # layer curve landed on the layer, not the base
+        layer_curve = ANIMCLIPCURVE.anim_layer_curve_for_plug('ac_onlyLayer', dst, 'translateX')
+        self.assertTrue(layer_curve)
+
+    def test_paste_base_key_on_already_layered_dest_lands_on_base(self):
+        src, lyr = self._layer_only_src()
+        clip = ANIMCLIPDAT.AnimClip()
+        clip.get(start=0, end=10, nodes=[src])
+        dst, _l = self._layer_only_src('ac_lyrOnlyDst2')
+        self.assertEqual(ANIMCLIPCURVE.anim_layer_base_state(dst, 'translateX'), 'free')
+        clip.apply(atFrame=3, mode='Replace', mapping='Index', layer='From Clip', dests=[dst])
+        self.assertEqual(ANIMCLIPCURVE.anim_layer_base_state(dst, 'translateX'), 'keyed')
+        keys = self._base_keys(dst, 'translateX')
+        self.assertEqual([(round(k['time'], 4), k['value']) for k in keys], [(3.0, 4.0)])
+
+    def test_paste_base_key_keeps_keyed_dest_base(self):
+        src, lyr = self._layer_only_src()
+        clip = ANIMCLIPDAT.AnimClip()
+        clip.get(start=0, end=10, nodes=[src])
+        dst = mc.spaceLocator(name='ac_lyrKeyedDst')[0]
+        mc.setKeyframe(dst, attribute='translateX', time=0, value=7)
+        clip.apply(atFrame=5, mode='Replace', mapping='Index', layer='From Clip', dests=[dst])
+        self.assertEqual(ANIMCLIPCURVE.anim_layer_base_state(dst, 'translateX'), 'keyed')
+        self.assertEqual([k['value'] for k in self._base_keys(dst, 'translateX')], [7.0])
+        # the unkeyed sibling channel still got its base key
+        self.assertAlmostEqual(self._base_keys(dst, 'rotateX')[0]['value'], 30.0)
+
+    def test_paste_clip_without_base_static_unchanged(self):
+        src, lyr = self._layer_only_src()
+        clip = ANIMCLIPDAT.AnimClip()
+        clip.get(start=0, end=10, nodes=[src])
+        for c in clip.dat['objects'][0]['channels']:
+            c.pop('baseStatic', None)
+        mc.delete(lyr)
+        dst = mc.spaceLocator(name='ac_lyrNoStaticDst')[0]
+        mc.setAttr(dst + '.translateX', 1)
+        n = clip.apply(atFrame=0, mode='Replace', mapping='Index', layer='From Clip',
+                       dests=[dst])
+        self.assertEqual(n, 2)
+        self.assertAlmostEqual(ANIMCLIPCURVE.anim_layer_base_static(dst, 'translateX'), 1.0)
+        self.assertEqual(self._base_keys(dst, 'translateX'), [])
+
+    def test_paste_base_skips_layer_curves(self):
+        src, lyr = self._layered_src()
+        clip = ANIMCLIPDAT.AnimClip()
+        clip.get(start=0, end=10, nodes=[src])
+        dst = mc.spaceLocator(name='ac_lyrBaseDst')[0]
+        n = clip.apply(atFrame=1, mode='Replace', mapping='Index', layer=None, dests=[dst])
+        self.assertEqual(n, 1)
+        self.assertFalse(ANIMCLIPCURVE.plug_is_layered(dst, 'translateX'))
+
+    def test_v1_clip_pastes_without_animLayers(self):
+        src = mc.spaceLocator(name='ac_v1Src')[0]
+        mc.setKeyframe(src, attribute='translateX', time=0, value=2)
+        clip = ANIMCLIPDAT.AnimClip()
+        clip.get(start=0, end=10, nodes=[src])
+        clip.dat.pop('animLayers')
+        clip.dat['version'] = 1
+        dst = mc.spaceLocator(name='ac_v1Dst')[0]
+        for layer in ('From Clip', None):
+            n = clip.apply(atFrame=3, mode='Replace', mapping='Index', layer=layer, dests=[dst])
+            self.assertEqual(n, 1)
+
     def test_ensure_anim_layer_override_only_on_create(self):
         add = ANIMCLIPCURVE.ensure_anim_layer('ac_addLayer', override=False)
         self.assertEqual(mc.nodeType(add), 'animLayer')
@@ -606,3 +832,142 @@ class Test_capture(unittest.TestCase):
         self.assertEqual(n, 0)
         driver = ATTR.get_driver(dst, 'translateX', getNode=True, skipConversionNodes=True)
         self.assertFalse(driver)
+
+
+def _info(short, long_=None, cgmName='', cgmType='', cgmDirection=''):
+    return {'shortName': short, 'longName': long_ or '|{}'.format(short),
+            'cgmName': cgmName, 'cgmType': cgmType, 'cgmDirection': cgmDirection,
+            'metaData': {}}
+
+
+def _rule_pairs(l_src, l_dest):
+    """{srcShort-or-index: (destShort, rule)}; src index keys avoid duplicate-name collisions."""
+    d_pairs = ANIMCLIPDAT._auto_pair(l_src, l_dest)
+    return dict((i, (l_dest[j]['longName'], rule)) for i, (j, rule) in d_pairs.items())
+
+
+class Test_autoMapping(unittest.TestCase):
+    """Auto mapping core on dict fixtures (no scene nodes)."""
+
+    def setUp(self):
+        cgmGEN._reloadMod(ANIMCLIPDAT)
+        ANIMCLIPDAT.reload_dependencies()
+
+    def test_swap_side_name_whole_tokens(self):
+        swap = ANIMCLIPDAT._swap_side_name
+        self.assertEqual(swap('R__signEnd_ikBezier_anim'), 'L__signEnd_ikBezier_anim')
+        self.assertEqual(swap('outer_R_arm_anim'), 'outer_L_arm_anim')
+        self.assertEqual(swap('Rig_Lever_anim'), 'Rig_Lever_anim')
+        self.assertEqual(swap('center_anim'), 'center_anim')
+
+    def test_side_swap_not_index(self):
+        src = [_info('R_a_anim'), _info('R_b_anim'), _info('R_c_anim')]
+        dest = [_info('L_c_anim'), _info('L_a_anim'), _info('L_b_anim')]
+        got = _rule_pairs(src, dest)
+        self.assertEqual(got[0], ('|L_a_anim', 'sideSwap'))
+        self.assertEqual(got[1], ('|L_b_anim', 'sideSwap'))
+        self.assertEqual(got[2], ('|L_c_anim', 'sideSwap'))
+
+    def test_exact_name_wins_over_side_swap(self):
+        src = [_info('R_a_anim'), _info('L_a_anim')]
+        dest = [_info('L_a_anim'), _info('R_a_anim')]
+        got = _rule_pairs(src, dest)
+        self.assertEqual(got[0], ('|R_a_anim', 'name'))
+        self.assertEqual(got[1], ('|L_a_anim', 'name'))
+
+    def test_whole_set_swap_still_fires(self):
+        src = [_info('R__signEnd_ikBezier_anim'), _info('R__signStart_ikBezier_anim')]
+        dest = [_info('L__signStart_ikBezier_anim'), _info('L__signEnd_ikBezier_anim')]
+        got = _rule_pairs(src, dest)
+        self.assertEqual(got[0], ('|L__signEnd_ikBezier_anim', 'sideSwap'))
+        self.assertEqual(got[1], ('|L__signStart_ikBezier_anim', 'sideSwap'))
+
+    def test_two_sided_rig_renamed_side_not_swapped(self):
+        # dest has both sides; R_c was renamed to R_x on the dest. R side matches by name
+        # (R_a, R_b), so R_c must not be swapped onto the real L_c.
+        src = [_info('R_a_anim'), _info('R_b_anim'), _info('R_c_anim')]
+        dest = [_info('L_a_anim'), _info('L_b_anim'), _info('L_c_anim'),
+                _info('R_a_anim'), _info('R_b_anim'), _info('R_x_anim')]
+        got = _rule_pairs(src, dest)
+        self.assertEqual(got[0], ('|R_a_anim', 'name'))
+        self.assertEqual(got[1], ('|R_b_anim', 'name'))
+        self.assertNotIn(2, got)
+
+    def test_two_sided_rig_renamed_side_pairs_same_side_identity(self):
+        src = [_info('R_a_anim'), _info('R_c_anim', cgmName='c', cgmType='anim',
+                                        cgmDirection='right')]
+        dest = [_info('L_a_anim'), _info('L_c_anim', cgmName='c', cgmType='anim',
+                                         cgmDirection='left'),
+                _info('R_a_anim'), _info('R_x_anim', cgmName='c', cgmType='anim',
+                                         cgmDirection='right')]
+        got = _rule_pairs(src, dest)
+        self.assertEqual(got[0], ('|R_a_anim', 'name'))
+        self.assertEqual(got[1], ('|R_x_anim', 'identity'))
+
+    def test_duplicate_short_names_use_long_name(self):
+        src = [_info('R_signStart_fk_anim', '|rig|arrowSign|R_signStart_fk_anim'),
+               _info('R_signStart_fk_anim', '|rig|orderSign|R_signStart_fk_anim')]
+        dest = [_info('L_signStart_fk_anim', '|rig|orderSign|L_signStart_fk_anim'),
+                _info('L_signStart_fk_anim', '|rig|arrowSign|L_signStart_fk_anim')]
+        got = _rule_pairs(src, dest)
+        self.assertEqual(got[0], ('|rig|arrowSign|L_signStart_fk_anim', 'sideSwap'))
+        self.assertEqual(got[1], ('|rig|orderSign|L_signStart_fk_anim', 'sideSwap'))
+
+    def test_duplicate_names_without_long_match_flag_order(self):
+        src = [_info('R_x_anim', '|a|R_x_anim'), _info('R_x_anim', '|b|R_x_anim')]
+        dest = [_info('L_x_anim', '|c|L_x_anim'), _info('L_x_anim', '|d|L_x_anim')]
+        got = _rule_pairs(src, dest)
+        self.assertEqual(got[0][1], 'order')
+        self.assertEqual(got[1][1], 'order')
+
+    def test_block_reorder_pairs_by_name_not_position(self):
+        names = ['R_signStart_fk_anim', 'R_sign_1_fk_anim', 'R_hang_1_fk_anim', 'R_hang_2_fk_anim']
+        src = [_info(n) for n in names]
+        dest = [_info(_n) for _n in ('L_hang_2_fk_anim', 'L_signStart_fk_anim',
+                                     'L_hang_1_fk_anim', 'L_sign_1_fk_anim')]
+        got = _rule_pairs(src, dest)
+        for i, n in enumerate(names):
+            self.assertEqual(got[i], ('|' + n.replace('R_', 'L_', 1), 'sideSwap'))
+
+    def test_identity_pairs_renamed_control(self):
+        src = [_info('R_signStart_fk_anim', cgmName='signStart', cgmType='anim',
+                     cgmDirection='right'),
+               _info('R_sign_1_fk_anim', cgmName='sign', cgmType='anim', cgmDirection='right')]
+        dest = [_info('L_arrowSign_1_fk_anim', cgmName='sign', cgmType='anim',
+                      cgmDirection='left'),
+                _info('L_arrowSignStart_fk_anim', cgmName='signStart', cgmType='anim',
+                      cgmDirection='left')]
+        got = _rule_pairs(src, dest)
+        self.assertEqual(got[0], ('|L_arrowSignStart_fk_anim', 'identity'))
+        self.assertEqual(got[1], ('|L_arrowSign_1_fk_anim', 'identity'))
+
+    def test_order_fallback_only_when_leftover_counts_match(self):
+        src = [_info('R_a_anim'), _info('foo_anim'), _info('bar_anim')]
+        dest = [_info('L_a_anim'), _info('baz_anim'), _info('qux_anim')]
+        got = _rule_pairs(src, dest)
+        self.assertEqual(got[1], ('|baz_anim', 'order'))
+        self.assertEqual(got[2], ('|qux_anim', 'order'))
+        dest = [_info('L_a_anim'), _info('baz_anim')]
+        got = _rule_pairs(src, dest)
+        self.assertEqual(got, {0: ('|L_a_anim', 'sideSwap')})
+
+    def test_summary_splits_counts_by_rule(self):
+        txt = ANIMCLIPDAT._mapping_summary('Auto', 3, 3, ['name', 'sideSwap', 'order'])
+        self.assertEqual(txt, 'Auto | 3 matched: 1 name, 1 sideSwap, 0 identity, '
+                              '1 order-fallback | 0 missed')
+
+    def test_scene_auto_preview_reports_rules(self):
+        mc.file(new=True, f=True)
+        src = [mc.spaceLocator(name='ac_auto_R_a_anim')[0], mc.spaceLocator(name='ac_auto_R_b_anim')[0]]
+        for s in src:
+            mc.setKeyframe(s, attribute='translateX', time=0, value=1)
+        mc.select(src)
+        clip = ANIMCLIPDAT.AnimClip()
+        clip.get(start=0, end=5)
+        d_b = mc.spaceLocator(name='ac_auto_L_b_anim')[0]
+        d_a = mc.spaceLocator(name='ac_auto_L_a_anim')[0]
+        pairs, nHit, rules = ANIMCLIPDAT._preview_mapping_ruled(
+            clip.dat['objects'], 'Auto', '', dests=[d_b, d_a])
+        self.assertEqual(nHit, 2)
+        self.assertEqual(rules, ['sideSwap', 'sideSwap'])
+        self.assertEqual([p[1] for p in pairs], ['ac_auto_L_a_anim', 'ac_auto_L_b_anim'])

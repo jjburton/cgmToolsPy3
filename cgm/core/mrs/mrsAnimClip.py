@@ -38,12 +38,19 @@ class ui(ANIMCLIPDAT.ui):
     _datClass = ANIMCLIPDAT.AnimClip
 
     def reload(self):
+        import cgm.core.mrs.mrsAnimClip as MRSANIMCLIP
+        log.info(log_msg('reload', 'start'))
+        log.info(log_msg('reload', MRSANIMUTILS.__name__))
         cgmGEN._reloadMod(MRSANIMUTILS)
         ANIMCLIPDAT.reload_dependencies()
-        cgmGEN._reloadMod(ANIMCLIPDAT)
-        import cgm.core.mrs.mrsAnimClip as MRSANIMCLIP
-        cgmGEN._reloadMod(MRSANIMCLIP)
+        for _mod in (ANIMCLIPDAT, MRSANIMCLIP):
+            log.info(log_msg('reload', _mod.__name__))
+            cgmGEN._reloadMod(_mod)
+        # _reloadMod only refreshes module functions; rebind so cgmGUI.reload builds the new class
+        self.__class__ = MRSANIMCLIP.ui
         CGMUI.cgmGUI.reload(self)
+        log.info(log_msg('reload', 'done'))
+        log.info(cgmGEN._str_subLine)
 
     def insert_init(self, *args, **kws):
         ANIMCLIPDAT.ui.insert_init(self, *args, **kws)

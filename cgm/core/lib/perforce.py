@@ -2240,13 +2240,23 @@ def _new_file_status_out(disk_path):
     }
 
 
+# fstat headAction values with no live content at head: a plain delete, or the delete half of a move.
+# (purge / archive are deliberately not listed: the file still exists at head, only revision content is gone.)
+_HEAD_DELETED_ACTIONS = ('delete', 'move/delete')
+
+
+def _head_is_deleted(dat):
+    """True when an fstat tag or status dict (both carry 'headAction') says the head revision is deleted."""
+    return str((dat or {}).get('headAction') or '').lower() in _HEAD_DELETED_ACTIONS
+
+
 def _file_status_from_fstat_tag(disk_path, tag):
     """Build full status dict from one fstat ztag record."""
     _out = _new_file_status_out(disk_path)
     if not tag:
         return _out
     _out['onDepot'] = True
-    if tag.get('headAction') == 'delete':
+    if _head_is_deleted(tag):
         _out['onDepot'] = False
         _out['notOnDepot'] = True
     return _derive_file_status(_out, tag)
@@ -3826,6 +3836,257 @@ def reconcile_directory(dir_path, preview=False, changelist=None, p4_user=None, 
     invalidate_fstat_directory(_dir, p4_user=_user, p4_client=_client)
     flush_unknown_cache_root(_dir, p4_user=_user, p4_client=_client)
     return _out
+
+
+#>>> Rename / move (Scene asset, subtype, set, variation rename)
+#===================================================================
+# Entry classes returned by plan_move_paths.
+MOVE_CLASS_MOVE = 'move'                # tracked, not opened: p4 edit then p4 move
+MOVE_CLASS_MOVE_OPENED = 'move_opened'  # already opened by us for edit / add: p4 move
+MOVE_CLASS_DISK = 'disk'                # not on depot: plain os.rename, never added
+MOVE_CLASS_TRASH = 'trash'              # Scene trash file: plain os.rename, never added
+MOVE_CLASS_BLOCKED = 'blocked'
+_MOVE_OPENED_OK_ACTIONS = ('edit', 'add')  # p4 move only works on files opened for edit or add
+
+def _move_counts(entries):
+    _counts = {MOVE_CLASS_MOVE: 0, MOVE_CLASS_DISK: 0, MOVE_CLASS_TRASH: 0, MOVE_CLASS_BLOCKED: 0}
+    for _old, _new, _class, _reason in entries:
+        _key = MOVE_CLASS_MOVE if _class == MOVE_CLASS_MOVE_OPENED else _class
+        _counts[_key] = _counts.get(_key, 0) + 1
+    return _counts
+
+
+def _classify_move_pair(old_dat, new_dat, old_path, new_path):
+    """(class, reason) for one rename pair from fstat status dicts of the old and new path."""
+    if old_dat.get('error'):
+        return MOVE_CLASS_BLOCKED, 'p4 error: {0}'.format(old_dat['error'])
+    if new_dat.get('error'):
+        return MOVE_CLASS_BLOCKED, 'p4 error on target: {0}'.format(new_dat['error'])
+    if old_dat.get('notInClient'):
+        return MOVE_CLASS_BLOCKED, 'not in client view'
+    if new_dat.get('notInClient'):
+        return MOVE_CLASS_BLOCKED, 'target not in client view'
+    if os.path.exists(new_path):
+        return MOVE_CLASS_BLOCKED, 'target already exists on disk'
+    # A target deleted at head reads onDepot=False (fine for p4 move); only a live head revision or an open file blocks.
+    if new_dat.get('checkedOut'):
+        return MOVE_CLASS_BLOCKED, 'target is already open in this workspace'
+    if new_dat.get('onDepot'):
+        return MOVE_CLASS_BLOCKED, 'target already exists in depot'
+
+    _tracked = bool(old_dat.get('checkedOut') or old_dat.get('onDepot'))
+    if not _tracked:
+        if is_scene_trash_file(old_path):
+            return MOVE_CLASS_TRASH, ''
+        return MOVE_CLASS_DISK, ''
+
+    if old_dat.get('lockedByOther'):
+        _who = old_dat.get('otherLock') or old_dat.get('otherOpen') or ['another user']
+        return MOVE_CLASS_BLOCKED, 'locked / open elsewhere ({0})'.format(', '.join(_who))
+    if old_dat.get('checkedOut'):
+        _action = str(old_dat.get('openAction') or '').lower()
+        if _action in _MOVE_OPENED_OK_ACTIONS:
+            return MOVE_CLASS_MOVE_OPENED, ''
+        if _action in ('integrate', 'branch'):
+            return MOVE_CLASS_BLOCKED, 'opened for {0} - submit or revert first'.format(_action)
+        return MOVE_CLASS_BLOCKED, 'opened for {0}'.format(_action or 'unknown action')
+    if old_dat.get('haveRev') is None:
+        return MOVE_CLASS_BLOCKED, 'not synced - Get Latest first'
+    if old_dat.get('outOfDate'):
+        return MOVE_CLASS_BLOCKED, 'out of date (have {0}, head {1}) - Get Latest first'.format(
+            old_dat.get('haveRev'), old_dat.get('headRev'))
+    return MOVE_CLASS_MOVE, ''
+
+
+def plan_move_paths(file_pairs, p4_user=None, p4_client=None, force=False, rename_plan=None, progress_cb=None):
+    """
+    Classify (old, new) disk rename pairs for a Perforce-aware move. Read-only; one batched fstat over
+    old + new paths (plus one recursive fstat of the old root when rename_plan carries it, to find depot
+    files that are not synced to disk).
+
+    file_pairs: [(old_abs, new_abs)] from os_Utils.plan_rename_in_path.
+    rename_plan: that planner dict (stored on the result for move_paths: dir_pairs, root_old, root_new).
+    progress_cb(index, total, label) -> True cancels (forwarded to query_files_status).
+
+    Classes: 'move' (tracked: edit then move), 'move_opened' (already opened by us), 'disk' (not on
+    depot), 'trash' (Scene trash, never added), 'blocked' (reason set; all-or-nothing).
+
+    Returns reconcile-style dict: ok, action='move', stderr, counts {'move','disk','trash','blocked'},
+    entries [(old, new, class, reason)], preview=True, cancelled, rename_plan.
+    """
+    _empty = _move_counts([])
+    _res = {'ok': False, 'action': 'move', 'stderr': '', 'lines': [], 'counts': _empty, 'entries': [],
+            'preview': True, 'cancelled': False, 'rename_plan': rename_plan}
+    _user, _client, _err = _require_connection(p4_user, p4_client)
+    if _err:
+        _res['stderr'] = _err
+        return _res
+    if not is_available(force=force, p4_user=_user, p4_client=_client):
+        _res['stderr'] = _cache.get('unavailable_reason') or 'p4 info failed'
+        return _res
+
+    _pairs = [(_normalize_disk_path(_o), _normalize_disk_path(_n)) for _o, _n in (file_pairs or [])]
+    _all_paths = [_p for _pair in _pairs for _p in _pair]
+    _status_cancelled = []
+
+    def _query_progress(idx, total, label):
+        if progress_cb and progress_cb(idx, total, label):
+            _status_cancelled.append(True)
+            return True
+        return False
+
+    _status = query_files_status(
+        _all_paths, p4_user=_user, p4_client=_client, force=force, progress_cb=_query_progress)
+    if _status_cancelled:
+        _res['cancelled'] = True
+        _res['stderr'] = 'cancelled'
+        return _res
+
+    _entries = []
+    for _old, _new in _pairs:
+        _old_dat = _status.get(_old) or {'error': 'no status returned'}
+        _new_dat = _status.get(_new) or {'error': 'no status returned'}
+        _class, _reason = _classify_move_pair(_old_dat, _new_dat, _old, _new)
+        _entries.append((_old, _new, _class, _reason))
+
+    # Depot files under the old root that are not on disk can't move with the folder.
+    _old_root = (rename_plan or {}).get('root_old')
+    if _old_root and os.path.isdir(_old_root):
+        _fetched = fetch_fstat_tree_records(_old_root, p4_user=_user, p4_client=_client)
+        if not _fetched.get('ok'):
+            _res['stderr'] = 'Could not list depot files under {0}: {1}'.format(
+                _old_root, _fetched.get('error') or 'cancelled')
+            return _res
+        for _rec in _fetched.get('records') or []:
+            _dat = _rec.get('dat') or {}
+            _norm = _rec.get('norm')
+            # onDepot is False for files deleted at head: historical deletes are not "unsynced".
+            if _dat.get('onDepot') and not _dat.get('checkedOut') \
+                    and _dat.get('haveRev') is None and _norm and not os.path.exists(_norm):
+                _entries.append((_norm, None, MOVE_CLASS_BLOCKED, 'not synced - Get Latest first'))
+
+    _res['entries'] = _entries
+    _res['counts'] = _move_counts(_entries)
+    _res['ok'] = True
+    return _res
+
+
+def move_paths(plan, changelist=None, p4_user=None, p4_client=None, progress_cb=None, cancel_cb=None):
+    """
+    Execute a plan_move_paths plan: p4 edit (batched) + p4 move per tracked file, plain disk rename for
+    untracked / trash files, then remove the emptied old folders. Never submits.
+
+    All-or-nothing: refuses when the plan has any blocked entry. changelist=None = default changelist
+    (no -c). progress_cb(index, total, old_path, new_path); cancel_cb() -> True stops between files and
+    returns what was done (completed p4 moves stay open in the changelist; disk-only files and old
+    folders are then left untouched).
+
+    Returns dict ok, action='move', stderr, lines, counts, moved [(old,new)], cancelled, failed
+    [(old, new, stderr)], edited_unmoved [paths opened by p4 edit but not moved], disk_left [untracked / trash
+    files still at the old path], dirs_left [old folders still present] (the last two only when not ok).
+    """
+    import cgm.core.cgmPy.os_Utils as CGMOS
+    _out = {'ok': False, 'action': 'move', 'stderr': '', 'lines': [], 'counts': dict(plan.get('counts') or {}),
+            'moved': [], 'cancelled': False, 'failed': [], 'edited_unmoved': [], 'disk_left': [], 'dirs_left': []}
+    _entries = list(plan.get('entries') or [])
+    if not plan.get('ok'):
+        _out['stderr'] = plan.get('stderr') or 'plan not ok'
+        return _out
+    if not _entries and not (plan.get('rename_plan') or {}).get('dir_pairs'):
+        _out['ok'] = True
+        _out['stderr'] = 'nothing to move'
+        return _out
+    if any(_e[2] == MOVE_CLASS_BLOCKED for _e in _entries):
+        _out['stderr'] = 'plan has blocked entries - nothing changed'
+        return _out
+    _user, _client, _err = _require_connection(p4_user, p4_client)
+    if _err:
+        _out['stderr'] = _err
+        return _out
+    if not is_available(force=False, p4_user=_user, p4_client=_client):
+        _out['stderr'] = _cache.get('unavailable_reason') or 'p4 info failed'
+        return _out
+
+    _rename_plan = plan.get('rename_plan') or {}
+    _p4_entries = [_e for _e in _entries if _e[2] in (MOVE_CLASS_MOVE, MOVE_CLASS_MOVE_OPENED)]
+    _disk_pairs = [(_e[0], _e[1]) for _e in _entries if _e[2] in (MOVE_CLASS_DISK, MOVE_CLASS_TRASH)]
+    _total = len(_p4_entries) + len(_disk_pairs)
+    _touched = [_p for _e in _entries for _p in (_e[0], _e[1]) if _p]
+    _cl_args = ['-c', str(changelist)] if changelist is not None else []
+
+    _edited = []
+    try:
+        # p4 edit the tracked-but-unopened files first (p4 move needs them open).
+        _to_edit = [_e[0] for _e in _p4_entries if _e[2] == MOVE_CLASS_MOVE]
+        for _i in range(0, len(_to_edit), _RECONCILE_BATCH_SIZE):
+            if cancel_cb and cancel_cb():
+                _out['cancelled'] = True
+                return _out
+            if progress_cb:
+                progress_cb(0, _total, 'p4 edit ({0} file(s))'.format(len(_to_edit)), '')
+            _batch = _to_edit[_i:_i + _RECONCILE_BATCH_SIZE]
+            _edited.extend(_batch)  # may be open even if the batch reports failure
+            _res = _p4run('edit', *(_cl_args + [_p4_escape_filespec(_p) for _p in _batch]),
+                          p4_user=_user, p4_client=_client, ztag=False)
+            _out['lines'].extend(_res.get('lines') or [])
+            if not _res.get('ok'):
+                _out['stderr'] = _res.get('stderr') or 'p4 edit failed'
+                return _out
+
+        for _i, (_old, _new, _class, _reason) in enumerate(_p4_entries):
+            if cancel_cb and cancel_cb():
+                _out['cancelled'] = True
+                return _out
+            if progress_cb:
+                progress_cb(_i + 1, _total, _old, _new)
+            try:
+                os.makedirs(os.path.dirname(_new), exist_ok=True)
+            except OSError as err:
+                _out['failed'].append((_old, _new, str(err)))
+                _out['stderr'] = 'could not create {0}: {1}'.format(os.path.dirname(_new), err)
+                return _out
+            _res = _p4run('move', *(_cl_args + [_p4_escape_filespec(_old), _p4_escape_filespec(_new)]),
+                          p4_user=_user, p4_client=_client, ztag=False)
+            _out['lines'].extend(_res.get('lines') or [])
+            if not _res.get('ok'):
+                _out['failed'].append((_old, _new, _res.get('stderr') or 'p4 move failed'))
+                _out['stderr'] = _res.get('stderr') or 'p4 move failed'
+                return _out
+            _out['moved'].append((_old, _new))
+
+        # Untracked / trash files and emptied old folders: plain disk work.
+        _offset = len(_p4_entries)
+
+        def _disk_progress(idx, total, old, new):
+            if progress_cb:
+                progress_cb(_offset + idx, _total, old, new)
+
+        _disk = CGMOS.apply_rename_plan_disk(
+            _rename_plan, file_pairs=_disk_pairs, progress_cb=_disk_progress, cancel_cb=cancel_cb)
+        _out['moved'].extend(_disk['moved'])
+        _out['failed'].extend(_disk['failed'])
+        _out['cancelled'] = _disk['cancelled']
+        if _disk['failed']:
+            _out['stderr'] = 'disk rename failed: {0}'.format(_disk['failed'][0][2])
+            return _out
+        if _disk['leftover_dirs']:
+            _out['lines'].append('Old folders not removed (not empty): {0}'.format(', '.join(_disk['leftover_dirs'])))
+        _out['ok'] = not _out['cancelled']
+        return _out
+    finally:
+        # Leftovers for the caller's warning: opened-for-edit but not moved, disk files and folders still at the old path.
+        _moved_keys = set(os.path.normcase(_o) for _o, _n in _out['moved'])
+        _out['edited_unmoved'] = [_p for _p in _edited if os.path.normcase(_p) not in _moved_keys]
+        if not _out['ok']:
+            _out['disk_left'] = [_o for _o, _n in _disk_pairs if os.path.normcase(_o) not in _moved_keys]
+            _out['dirs_left'] = [_o for _o, _n in (_rename_plan.get('dir_pairs') or []) if os.path.isdir(_o)]
+        # Files may be opened even on partial failure / cancel: always refresh caches.
+        for _root in (_rename_plan.get('root_old'), _rename_plan.get('root_new')):
+            if _root:
+                invalidate_fstat_directory(_root, p4_user=_user, p4_client=_client)
+                flush_unknown_cache_root(_root, p4_user=_user, p4_client=_client)
+        invalidate_fstat_paths(_touched, p4_user=_user, p4_client=_client)
+        invalidate_unknown_paths(_touched, p4_user=_user, p4_client=_client)
 
 
 def sync_workspace(force=False, p4_user=None, p4_client=None):

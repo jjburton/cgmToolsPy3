@@ -510,9 +510,13 @@ def buildSection_snap(self,parent):
 
     mc.button(parent=_row_base,
               l = 'Parent',
-              ut = 'cgmUITemplate',                    
+              ut = 'cgmUITemplate',
               c = lambda *a:SNAPCALLS.snap_action(None,'parent'),
               ann = "Parent snap in a from:to selection")
+    _row_base.layout()
+
+    # Second row so five buttons do not set the toolbox window width
+    _row_base = mUI.MelHLayout(_inside,ut='cgmUISubTemplate',padding = 5)
     mc.button(parent=_row_base,
               l = 'Orient',
               ut = 'cgmUITemplate',                  
@@ -543,13 +547,17 @@ def buildSection_snap(self,parent):
             onCommand=cgmGEN.Callback(self.var_closestWorldAxis.setValue, _axis))
         mUI.MelSpacer(_row_closestWorld, w=2)
 
-    mc.button(parent=_row_closestWorld,
+    mUI.MelSpacer(_row_closestWorld, w=5)
+    _row_closestWorld.layout()
+
+    # Own row so axis radios + long button do not set the toolbox window width
+    _row_closestWorldOrient = mUI.MelHLayout(_inside,ut='cgmUISubTemplate',padding = 5)
+    mc.button(parent=_row_closestWorldOrient,
               l='Closest World Orient',
               ut='cgmUITemplate',
               c=lambda *a: SNAPCALLS.snap_action(None, 'closestWorldOrient'),
               ann=SNAPCALLS._ann_closestWorldOrient)
-    mUI.MelSpacer(_row_closestWorld, w=5)
-    _row_closestWorld.layout() 
+    _row_closestWorldOrient.layout()
 
     
     """
@@ -666,6 +674,14 @@ def buildSection_snap(self,parent):
               ut = 'cgmUITemplate',
               c = cgmGEN.Callback(MMCONTEXT.func_process, ARRANGE.alongLine, None,'all', 'AlongLine', **{'mode':'spaced','curve':'cubicRebuild','spans':2}),
               ann = ARRANGE._d_arrangeLine_ann.get('cubicRebuild2Spaced'))
+    mUI.MelSpacer(_row_arrange,w=5)
+    _row_arrange.layout()
+
+    # Second row (3 spans) so four buttons do not set the toolbox window width
+    _row_arrange = mUI.MelHSingleStretchLayout(_inside,ut='cgmUISubTemplate',padding = 5)
+    mUI.MelSpacer(_row_arrange,w=5)
+    mUI.MelLabel(_row_arrange,l='Curve Rebuild:')
+    _row_arrange.setStretchWidget(mUI.MelSeparator(_row_arrange))
     mc.button(parent=_row_arrange,
               l = '3[Even]',
               ut = 'cgmUITemplate',
