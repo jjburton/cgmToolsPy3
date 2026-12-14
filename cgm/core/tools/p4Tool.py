@@ -1160,6 +1160,55 @@ def uiFunc_changelist_revert(self, change_key):
     uiFunc_refresh(self, force=True)
 
 
+def uiFunc_submit_resolve_missing_files(submit_entries, user, client):
+    """
+    Prompt to take opened files that no longer exist on disk out of the changelist
+    (p4 revert -k, disk untouched). Returns the entries still to submit, or None
+    when the user cancelled (or a revert failed).
+    """
+    _missing = P4UTIL.find_missing_opened_entries(
+        submit_entries, p4_user=user, p4_client=client)
+    if not _missing:
+        return list(submit_entries)
+
+    log.info('P4 Submit: {0} opened file(s) missing on disk'.format(len(_missing)))
+    for _entry, _disk in _missing:
+        log.info('P4 Submit: missing on disk: {0} ({1})'.format(
+            _disk, _entry.get('action') or 'edit'))
+
+    _result = mc.confirmDialog(
+        title='Missing files',
+        message=(
+            '{0} opened file(s) no longer exist on disk and cannot be submitted:\n\n{1}\n\n'
+            'Remove them from the changelist (revert, disk untouched) and continue?'.format(
+                len(_missing), _format_cl_path_preview([_d for _e, _d in _missing]))
+        ),
+        button=['Remove and continue', 'Cancel'],
+        defaultButton='Cancel',
+        cancelButton='Cancel',
+        dismissString='Cancel',
+    )
+    if _result != 'Remove and continue':
+        log.warning('P4 Submit: cancelled, {0} missing file(s) left in changelist'.format(
+            len(_missing)))
+        return None
+
+    _removed_ids = set()
+    _failures = []
+    for _entry, _disk in _missing:
+        _res = P4UTIL.revert(_disk, p4_user=user, p4_client=client, keep_workspace=True)
+        if _res.get('ok'):
+            _removed_ids.add(id(_entry))
+            log.info('P4 Submit: removed missing file from changelist: {0}'.format(_disk))
+        else:
+            _failures.append('{0}: {1}'.format(_disk, _res.get('stderr') or 'unknown'))
+    if _failures:
+        log.error('P4 Submit: cancelled, could not remove missing file(s) from changelist:\n{0}'.format(
+            '\n'.join(_failures)))
+        return None
+    return [_e for _e in submit_entries if id(_e) not in _removed_ids]
+
+
 def uiFunc_changelist_submit(self, change_key):
     _user, _client = uiFunc_get_connection(self)
     if not _user or not _client:
@@ -1203,6 +1252,31 @@ def uiFunc_changelist_submit(self, change_key):
     )
     if _result != 'Submit':
         return
+
+    # Missing-on-disk opens fail the whole p4 submit; resolve them before asking for a description.
+    _submit_entries = list(_selected_entries)
+    if not _submit_entries:
+        for _idx in _ui['indices']:
+            try:
+                _submit_entries.append(self._l_opened_entries[_idx])
+            except IndexError:
+                continue
+    _partial = bool(_selected_entries) and len(_selected_entries) < _total
+    _remaining = uiFunc_submit_resolve_missing_files(_submit_entries, _user, _client)
+    if _remaining is None:
+        uiFunc_refresh(self, force=True)
+        return
+    if len(_remaining) != len(_submit_entries):
+        if not _remaining:
+            log.warning('P4 Submit: nothing left to submit in changelist {0} after removing missing files'.format(
+                _change))
+            uiFunc_refresh(self, force=True)
+            return
+        # Selection / whole-changelist decision after removal: partial stays partial.
+        _selected_entries = _remaining
+        _total = _total if _partial else len(_remaining)
+        _msg = 'Submit {0} remaining file(s) in changelist {1}?\n\n{2}'.format(
+            len(_remaining), _change, _format_cl_entry_preview(_remaining))
 
     _desc_msg = _msg
     _desc = uiFunc_prompt_change_description(

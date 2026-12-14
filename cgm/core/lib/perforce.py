@@ -1370,6 +1370,28 @@ def submit_skip_reason(file_dat):
     return _action
 
 
+_l_opened_actions_no_disk_file = ('delete', 'move/delete', 'purge')
+
+
+def find_missing_opened_entries(entries, p4_user=None, p4_client=None, force=False):
+    """
+    Opened records (add/edit/move/add/integrate/...) whose local disk file is gone.
+
+    p4 submit reads every non-delete open from disk, so one missing file fails the
+    whole submit. delete, move/delete and purge opens need no disk file and are skipped.
+    Returns list of (entry, disk_path) pairs.
+    """
+    _missing = []
+    for _entry in entries or []:
+        _action = (_entry.get('action') or 'edit').lower()
+        if _action in _l_opened_actions_no_disk_file:
+            continue
+        _disk = resolve_revert_path(_entry, p4_user=p4_user, p4_client=p4_client, force=force)
+        if _disk and not os.path.exists(_disk):
+            _missing.append((_entry, _disk))
+    return _missing
+
+
 def _sync_target_head(dir_path):
     """Client path for recursive sync to head, e.g. D:/proj/Char/Hondo/...#head"""
     _dir = _normalize_disk_path(dir_path)
