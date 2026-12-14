@@ -230,7 +230,16 @@ class cgmRigBlock(cgmMeta.cgmControl):
             _doVerify = True
             _justCreated = True
             _autoSide = kws.get('autoSide', True)#...BlockCreate Options > Auto set side
-            if _sel and _autoSide:
+            _kwSide = kws.get('side')
+            _explicitSide = _kwSide not in [None, '', 'none', 'None', 0]#...explicit Side always wins
+            _sideReason = 'inferred'
+            if _explicitSide:
+                _sideReason = 'skipped: explicit side'
+            elif not _autoSide:
+                _sideReason = 'skipped: autoSide off'
+            elif not _sel:
+                _sideReason = 'skipped: no selection'
+            if _sel and _autoSide and not _explicitSide:
                 _src = _sel[0]
                 # Side infer needs a DAG transform. Attr plugs / components in selection
                 # (common after other tools or unit tests) are not valid xform targets.
@@ -241,8 +250,8 @@ class cgmRigBlock(cgmMeta.cgmControl):
                         _side = 'left'
                     elif pos_target[0] <= -.05:
                         _side = 'right'
-            log.info("|{0}| >> side resolve | autoSide: {1} | kw side: {2} | resolved side: {3}".format(
-                _str_func, _autoSide, kws.get('side'), _side))
+            log.info("|{0}| >> side resolve | autoSide: {1} | kw side: {2} | resolved side: {3} | reason: {4}".format(
+                _str_func, _autoSide, _kwSide, _side, _sideReason))
 
 
         #>>Verify or Initialize
