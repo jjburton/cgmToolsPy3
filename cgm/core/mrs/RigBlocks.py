@@ -229,7 +229,8 @@ class cgmRigBlock(cgmMeta.cgmControl):
                 _callSize = get_callSize(_size,blockProfile=kws.get('blockProfile'),blockType=blockType)
             _doVerify = True
             _justCreated = True
-            if _sel:
+            _autoSide = kws.get('autoSide', True)#...BlockCreate Options > Auto set side
+            if _sel and _autoSide:
                 _src = _sel[0]
                 # Side infer needs a DAG transform. Attr plugs / components in selection
                 # (common after other tools or unit tests) are not valid xform targets.
@@ -239,7 +240,9 @@ class cgmRigBlock(cgmMeta.cgmControl):
                     if pos_target[0] >= .05:
                         _side = 'left'
                     elif pos_target[0] <= -.05:
-                        _side = 'right' 
+                        _side = 'right'
+            log.info("|{0}| >> side resolve | autoSide: {1} | kw side: {2} | resolved side: {3}".format(
+                _str_func, _autoSide, kws.get('side'), _side))
 
 
         #>>Verify or Initialize

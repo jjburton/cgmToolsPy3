@@ -9572,7 +9572,10 @@ class ui_createBlock(CGMUI.cgmGUI):
         self.mDag = False
         self.var_buildProfile = cgmMeta.cgmOptionVar('cgmVar_cgmMRSBuildProfile',
                                                     defaultValue = 'unityMed')
-        
+        #...Options > Auto set side (default on = legacy behavior)
+        self.var_autoSetSide = cgmMeta.cgmOptionVar('cgmVar_cgmMRSBlockCreateAutoSetSide',
+                                                    defaultValue = 1)
+
         # Initialize helper system and restore existing helpers
         self._init_helper_system()
 
@@ -9692,7 +9695,7 @@ class ui_createBlock(CGMUI.cgmGUI):
     
     def build_menus(self):
         self.uiMenu_FileMenu = mUI.MelMenu(l='File', pmc = cgmGEN.Callback(self.buildMenu_file))
-        self.uiMenu_SetupMenu = mUI.MelMenu(l='Setup', pmc = cgmGEN.Callback(self.buildMenu_setup))
+        self.uiMenu_SetupMenu = mUI.MelMenu(l='Options', pmc = cgmGEN.Callback(self.buildMenu_setup))
         self.uiMenu_snap = mUI.MelMenu( l='Snap', pmc=self.buildMenu_snap,pmo=True, tearOff=1)                
         self.uiMenu_HelpMenu = mUI.MelMenu(l='Help', pmc = cgmGEN.Callback(self.buildMenu_help))
         
@@ -9725,7 +9728,16 @@ class ui_createBlock(CGMUI.cgmGUI):
         mUI.MelMenuItem(self.uiMenu_SetupMenu, l='Refresh Helpers',
                        c=cgmGEN.Callback(self.uiFunc_refresh_helpers),
                        ann='Refresh block helpers from the scene')
-    
+
+        mUI.MelMenuItem(self.uiMenu_SetupMenu, l='Auto set side',
+                        checkBox=bool(self.var_autoSetSide.value),
+                        c=cgmGEN.Callback(self.uiFunc_toggle_autoSetSide),
+                        ann="On: side is inferred from the selected object's world X when creating (+X left, -X right). Off: use the Side option menu.")
+
+    def uiFunc_toggle_autoSetSide(self):
+        self.var_autoSetSide.toggle()
+        log.info("|uiFunc_toggle_autoSetSide| >> Auto set side: {0}".format(bool(self.var_autoSetSide.value)))
+
     def uiFunc_printDat(self,mode='all'):
         _str_func = 'uiFunc_print[{0}]'.format(self.__class__.TOOLNAME)            
         log.debug("|{0}| >>...".format(_str_func))  
@@ -9772,8 +9784,9 @@ class ui_createBlock(CGMUI.cgmGUI):
                               self.uifloat_baseSizeZ.getValue()],
                     'blockProfile':self.uiOM_profile.getValue(),
                     #'buildProfile' : self.var_buildProfile.value,
+                    'autoSide': bool(self.var_autoSetSide.value),
                     }
-        
+
         _v = self.uiOM_side.getValue()
         if _v != 'none':
             d_create['side'] = _v
