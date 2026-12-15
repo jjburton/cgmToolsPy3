@@ -510,6 +510,26 @@ def proxyGeo_remove(self,arg = None):
             for mShape in mObj.getShapes(asMeta=1):
                 mShape.overrideEnabled = 0
                 
+def proxyGeo_clearPieces(self, delete=False):
+    """Release every proxyMeshGeo entry and purge the msgList. This is the 'clean' step of proxyGeo_replace,
+    shared with blockDuplicate_post. Returns the released ml_pieces.
+    delete=False (Replace): unparent to world, rename *_REMOVED, keep the nodes in the scene.
+    delete=True (duplicate/mirror): delete the nodes. The default proxy piece (form cube/shape) is also in
+    formHandles (its 'proxyHelper'/'handle' msg links die with the node), so it's removed from formHandles
+    first and the list cleaned; nothing is left on a dead slot."""
+    ml_current = self.msgList_get('proxyMeshGeo') or []
+    self.msgList_purge('proxyMeshGeo')
+    for mObj in ml_current:
+        if delete:
+            self.msgList_remove('formHandles', mObj)
+            mObj.delete()
+        else:
+            mObj.p_parent = False
+            mObj.rename("{0}_REMOVED".format(mObj.p_nameBase))
+    if delete:
+        self.msgList_clean('formHandles')
+    return ml_current
+
 def _proxy_geo_mirror_piece(mGeo):
     """Reflect one proxy geo copy across the world YZ plane (x -> -x), the plane and origin
     BLOCKUTILS.controls_mirror uses (reflectionVector (1,0,0)). Convention matches CORERIG.mirror_controlShape:
@@ -545,6 +565,16 @@ def blockDuplicate_post(self, mSrc, mirror=False):
         return log.warning("|{0}| >> [{1}] new block has no proxyGeoGroup (below form state). Proxy geo not copied.".format(
             _str_func,self.p_nameShort))
     l_srcGeo = [mObj.mNode for mObj in ml_srcPieces]
+    if ml_srcPieces:
+        #The new form built its default proxy geo (proxyHelper cube/shape, or the shapers loft mesh) into proxyMeshGeo.
+        #Source geo (default and/or added; e.g. after Replace) is copied below, so clear the default with Replace's clear step, deleting it.
+        _proxyShape = self.getEnumValueString('proxyShape')#same read as form()/prerig
+        _b_delete = _proxyShape == 'geoOnly'#geoOnly: geo is user-supplied only; other shapes keep Replace's *_REMOVED release
+        l_cleared = [mObj.p_nameShort for mObj in (self.msgList_get('proxyMeshGeo') or [])]#names before clear
+        proxyGeo_clearPieces(self, delete=_b_delete)
+        log.info("|{0}| >> [{1}] proxyShape: {2} | {3} {4} default proxy geo piece(s) before copy: {5}".format(
+            _str_func,self.p_nameShort,_proxyShape,'deleted' if _b_delete else 'released (*_REMOVED)',
+            len(l_cleared),l_cleared))
     md_copyBySrc = {}#source piece .mNode -> its copy (source pieces aren't reparented here, so paths are stable)
     ml_copies = []
     ml_srcGroupGeo = proxyGeo_getGroupGeo(mSrc)#dag order: parents before children
@@ -575,14 +605,8 @@ def proxyGeo_replace(self,arg = None):
     if not ml_stuff:
         return log.error("|{0}| add | Nothing selected and no arg offered ".format(self.p_nameShort))
     
-    mProxyGeoGrp = proxyGeo_getGroup(self)    
-    #Clean
-    ml_current = self.msgList_get('proxyMeshGeo')
-    for mObj in ml_current:
-        mObj.p_parent = False
-        mObj.rename("{0}_REMOVED".format(mObj.p_nameBase))
-        
-    self.msgList_purge('proxyMeshGeo')
+    mProxyGeoGrp = proxyGeo_getGroup(self)
+    proxyGeo_clearPieces(self)
     proxyGeo_add(self,ml_stuff)
     
 
@@ -1810,8 +1834,10 @@ def rig_shapes(self):
     if mShapeHelper:
         CORERIG.shapeParent_in_place(mControl,mShapeHelper.mNode,True)
         
-    elif mBlock.getEnumValueString('proxyShape') in ['shapers','geoOnly']:
-        
+    elif mBlock.getEnumValueString('proxyShape') == 'shapers' or (
+            mBlock.getEnumValueString('proxyShape') == 'geoOnly' and
+            (mBlock.getMessage('prerigLoftMesh') or [mG for mG in (mBlock.msgList_get('proxyMeshGeo') or []) if mG.getMayaType() == 'nurbsSurface'])):
+        #geoOnly cube-form blocks (and duplicates whose default piece was deleted) have no cast surface: they fall through to the main handle shape
         ml_fkShapes = self.atBuilderUtils('shapes_fromCast',
                                           offset = _offset,
                                           mode = 'singleCurve')#limbHandle

@@ -1610,16 +1610,31 @@ def get_castMesh(self,extend=False,pivotEnd=False):
             justMesh = True,
             baseName = self.cgmName)
     else:
-        mMesh = self.getMessage('prerigLoftMesh', asMeta = True)[0].doDuplicate(po=False)
-        
-    mRebuildNode = mMesh.getMessage('rebuildNode',asMeta=True)[0]
-        
-    _rebuildState = mRebuildNode.rebuildType
-    if _rebuildState != 5:
-        mRebuildNode.rebuildType = 5
-        
+        #Resolution order: form's prerigLoftMesh, else a nurbs piece of the block's proxyMeshGeo (added geo).
+        #Cast needs a nurbs surface (minValueU/maxValueU), so poly proxy geo can't stand in.
+        mSrcMesh = self.getMessageAsMeta('prerigLoftMesh')
+        if not mSrcMesh:
+            for mGeo in (self.msgList_get('proxyMeshGeo') or []):
+                if mGeo.getMayaType() == 'nurbsSurface':#same test as handle._handle_cast_proxy_mesh
+                    mSrcMesh = mGeo
+                    log.warning(cgmGEN.logString_msg(_str_func,'no prerigLoftMesh | using proxyMeshGeo nurbs: {0}'.format(mGeo.p_nameShort)))
+                    break
+        if not mSrcMesh:
+            raise ValueError("|{0}| >> [{1}] No cast surface: no prerigLoftMesh and no nurbs proxyMeshGeo (proxyShape: {2}). Caller must use another shape source.".format(
+                _str_func,self.p_nameShort,self.getEnumValueString('proxyShape') if self.hasAttr('proxyShape') else 'n/a'))
+        mMesh = mSrcMesh.doDuplicate(po=False)
+
+    ml_rebuild = mMesh.getMessage('rebuildNode',asMeta=True)#loft meshes carry one; added nurbs geo doesn't
+    mRebuildNode = ml_rebuild[0] if ml_rebuild else None
+
+    if mRebuildNode:
+        _rebuildState = mRebuildNode.rebuildType
+        if _rebuildState != 5:
+            mRebuildNode.rebuildType = 5
+
     mCastMesh =  cgmMeta.validateObjArg(mMesh.mNode,'cgmObject').doDuplicate(po=False,ic=False)
-    mRebuildNode.rebuildType = _rebuildState
+    if mRebuildNode:
+        mRebuildNode.rebuildType = _rebuildState
     mCastMesh.parent=False
     
     if extend:

@@ -5711,31 +5711,34 @@ def build_proxyMesh(self, forceNew = True, puppetMeshMode = False, skin = False)
                     
         if mBlock.neckBuild:
             if mBlock.neckJoints == 1:
-                mProxy = ml_moduleJoints[0].doCreateAt(setClass=True)
-                mPrerigProxy = mBlock.getMessage('prerigLoftMesh',asMeta=True)[0]
-                
-                if mPrerigProxy.getMayaType() == 'nurbsSurface':
-                    mPrerigProxyDup = RIGCREATE.get_meshFromNurbs(mPrerigProxy,
-                                                        mode = 'general',
-                                                        uNumber = mBlock.loftSplit, vNumber=mBlock.loftSides)
-                    mPrerigProxyDup = BLOCKUTILS.proxy_mesh_cap_after_nurbs_tessellate(
-                        mBlock, mPrerigProxyDup, _str_func, label='neckPrerigLoft')
+                mPrerigProxy = mBlock.getMessageAsMeta('prerigLoftMesh')
+                if not mPrerigProxy:
+                    log.warning(cgmGEN.logString_msg(_str_func, '[{0}] no prerigLoftMesh | skipping neck proxy (neckJoints == 1)'.format(mBlock.p_nameShort)))
                 else:
-                    mPrerigProxyDup = mPrerigProxy.doDuplicate(po=False)
-                    
-                #_res = mc.polyUnite([mProxy.mNode, mPrerigProxyDup.mNode],ch=False,objectPivot=True)
-                #...shape paretning mucks up skinning
-                CORERIG.shapeParent_in_place(mProxy.mNode, mPrerigProxyDup.mNode,False,True)
-                ATTR.copy_to(ml_moduleJoints[0].mNode,'cgmName',mProxy.mNode,driven = 'target')
-                mProxy.addAttr('cgmType','proxyPuppetGeo')
-                mProxy.doName()
+                    mProxy = ml_moduleJoints[0].doCreateAt(setClass=True)
                 
-                if not puppetMeshMode:
-                    mProxy.parent = ml_rigJoints[0]
-                elif puppetMeshMode and skin == False:
-                    mProxy.parent = ml_moduleJoints[0]
+                    if mPrerigProxy.getMayaType() == 'nurbsSurface':
+                        mPrerigProxyDup = RIGCREATE.get_meshFromNurbs(mPrerigProxy,
+                                                            mode = 'general',
+                                                            uNumber = mBlock.loftSplit, vNumber=mBlock.loftSides)
+                        mPrerigProxyDup = BLOCKUTILS.proxy_mesh_cap_after_nurbs_tessellate(
+                            mBlock, mPrerigProxyDup, _str_func, label='neckPrerigLoft')
+                    else:
+                        mPrerigProxyDup = mPrerigProxy.doDuplicate(po=False)
                     
-                ml_segProxy = [mProxy]
+                    #_res = mc.polyUnite([mProxy.mNode, mPrerigProxyDup.mNode],ch=False,objectPivot=True)
+                    #...shape paretning mucks up skinning
+                    CORERIG.shapeParent_in_place(mProxy.mNode, mPrerigProxyDup.mNode,False,True)
+                    ATTR.copy_to(ml_moduleJoints[0].mNode,'cgmName',mProxy.mNode,driven = 'target')
+                    mProxy.addAttr('cgmType','proxyPuppetGeo')
+                    mProxy.doName()
+                
+                    if not puppetMeshMode:
+                        mProxy.parent = ml_rigJoints[0]
+                    elif puppetMeshMode and skin == False:
+                        mProxy.parent = ml_moduleJoints[0]
+                    
+                    ml_segProxy = [mProxy]
                 
                 
 
@@ -5879,24 +5882,27 @@ def build_proxyMesh(self, forceNew = True, puppetMeshMode = False, skin = False)
             
             if mBlock.neckBuild:
                 if mBlock.neckJoints == 1:
-                    mProxy = ml_moduleJoints[0].doCreateAt(setClass=True)
-                    mPrerigProxy = mBlock.getMessage('prerigLoftMesh',asMeta=True)[0]
-                    if mPrerigProxy.getMayaType() == 'nurbsSurface':
-                        mPrerigProxyDup = RIGCREATE.get_meshFromNurbs(
-                            mPrerigProxy,
-                            mode='general',
-                            uNumber=mBlock.loftSplit,
-                            vNumber=mBlock.loftSides)
-                        mPrerigProxyDup = BLOCKUTILS.proxy_mesh_cap_after_nurbs_tessellate(
-                            mBlock, mPrerigProxyDup, _str_func, label='neckPrerigLoftPuppet')
+                    mPrerigProxy = mBlock.getMessageAsMeta('prerigLoftMesh')
+                    if not mPrerigProxy:
+                        log.warning(cgmGEN.logString_msg(_str_func, '[{0}] no prerigLoftMesh | skipping neck puppet proxy (neckJoints == 1)'.format(mBlock.p_nameShort)))
                     else:
-                        mPrerigProxyDup = mPrerigProxy.doDuplicate(po=False)
-                    CORERIG.shapeParent_in_place(mProxy.mNode, mPrerigProxyDup.mNode,False,True)
-                    ATTR.copy_to(ml_moduleJoints[0].mNode,'cgmName',mProxy.mNode,driven = 'target')
-                    mProxy.addAttr('cgmType','proxyPuppetGeo')
-                    mProxy.doName()
-                    mProxy.parent = ml_moduleJoints[0]
-                    ml_segProxy = [mProxy]
+                        mProxy = ml_moduleJoints[0].doCreateAt(setClass=True)
+                        if mPrerigProxy.getMayaType() == 'nurbsSurface':
+                            mPrerigProxyDup = RIGCREATE.get_meshFromNurbs(
+                                mPrerigProxy,
+                                mode='general',
+                                uNumber=mBlock.loftSplit,
+                                vNumber=mBlock.loftSides)
+                            mPrerigProxyDup = BLOCKUTILS.proxy_mesh_cap_after_nurbs_tessellate(
+                                mBlock, mPrerigProxyDup, _str_func, label='neckPrerigLoftPuppet')
+                        else:
+                            mPrerigProxyDup = mPrerigProxy.doDuplicate(po=False)
+                        CORERIG.shapeParent_in_place(mProxy.mNode, mPrerigProxyDup.mNode,False,True)
+                        ATTR.copy_to(ml_moduleJoints[0].mNode,'cgmName',mProxy.mNode,driven = 'target')
+                        mProxy.addAttr('cgmType','proxyPuppetGeo')
+                        mProxy.doName()
+                        mProxy.parent = ml_moduleJoints[0]
+                        ml_segProxy = [mProxy]
     
                     
                 else:
@@ -5952,6 +5958,8 @@ def build_proxyMesh(self, forceNew = True, puppetMeshMode = False, skin = False)
         log.debug("|{0}| >> puppetMesh setup... ".format(_str_func))
         ml_moduleJoints = mRigNull.msgList_get('moduleJoints')
         pprint.pprint(ml_segProxy)
+        # ml_segProxy aligns to the END of moduleJoints (head mesh is last); offset > 0 only when a neck proxy was skipped
+        _segProxyOffset = max(0, len(ml_moduleJoints) - len(ml_segProxy))
         for i,mJnt in enumerate(ml_moduleJoints):
             if ml_proxyExisting:
                 mGeo = ml_proxyExisting[i].doDuplicate(po=False,ic=False)
@@ -5959,8 +5967,11 @@ def build_proxyMesh(self, forceNew = True, puppetMeshMode = False, skin = False)
                 ATTR.break_connection(mGeo.mNode,'v')
                 mGeo.v = True
             else:
-                mGeo = ml_segProxy[i]
-                
+                if i < _segProxyOffset:
+                    log.warning(cgmGEN.logString_msg(_str_func, '[{0}] no proxy geo for {1} | skipping puppet geo'.format(mBlock.p_nameShort, mJnt.p_nameShort)))
+                    continue
+                mGeo = ml_segProxy[i - _segProxyOffset]
+
             #log.debug("{0} : {1}".format(mGeo, ml_moduleJoints[i]))
             if skin:
                 if len(mGeo.getShapes())  > 1:
