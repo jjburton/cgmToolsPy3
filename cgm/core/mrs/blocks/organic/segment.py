@@ -1805,7 +1805,10 @@ def create_jointHelpers(self,cnt=None, force = False):
     ml_jointHelpers = []
     
     
-    if self.numJoints == len(ml_handles) and not mBezierPrerig:
+    b_handleMatch = self.numJoints == len(ml_handles)
+    log.info("|{0}| >> jointHelpers | bezierPrerig: {1} | joints: {2} | handles: {3} | branch: {4}".format(
+        _str_func, bool(mBezierPrerig), self.numJoints, len(ml_handles), 'handleMatch' if b_handleMatch else 'curve'))
+    if b_handleMatch:
         for mHandle in ml_handles:
             mJointHelper = BLOCKSHAPES.addJointHelper(self,size = _size,
                                                       d_nameTags= mHandle.getNameDict(ignore=['cgmType']))
@@ -1826,10 +1829,6 @@ def create_jointHelpers(self,cnt=None, force = False):
             
             
             d_nameTags = _l_names[i]
-            if mBezierPrerig and self.numJoints == len(ml_handles):
-                # Prerig bezier always takes this curve branch; keep the handle-branch names
-                # (from the prerig handles) so joint names match the other modes.
-                d_nameTags = ml_handles[i].getNameDict(ignore=['cgmType'])
             mJointHelper = BLOCKSHAPES.addJointHelper(self,size = _size, d_nameTags=d_nameTags)
 
 

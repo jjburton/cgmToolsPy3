@@ -596,7 +596,7 @@ def prerig_bezier_curve_build(mBlock, ml_anchors, f_size):
 
     ml_anchors match the rig bezier mains: first prerig handle, ikMidHelpers, last prerig handle.
     In/out tangent handles are children of their anchor. create_jointHelpers rides joint helpers on
-    this curve; RIGFRAME.bezier copies it as the IK curve (bezier_prerig_curve_copy_for_rig).
+    this curve unless joint count matches handle count, in which case they follow their prerig handles; RIGFRAME.bezier copies it as the IK curve (bezier_prerig_curve_copy_for_rig).
     Stores prerigNull.bezierPrerigCurve + msgList bezierPrerigHandles.
     """
     import cgm.core.mrs.lib.blockShapes_utils as BLOCKSHAPES
