@@ -70,7 +70,7 @@ drawingOverrideAttrsDict = {'overrideEnabled':0,
                             'overridePlayback':1,
                             'overrideVisibility':1}
 l_componentTypes = ['polyVertex','curveCV','surfaceCV','polyEdge','editPoint','isoparm','polyFace','polyUV','curvePoint','surfacePatch','nurbsUV']
-l_cgmNameTags = ['cgmName','cgmNameModifier','cgmPosition','cgmDirection','cgmDirectionModifier','cgmIterator','cgmType','cgmTypeModifier']
+l_cgmNameTags = ['cgmName','cgmNameModifier','cgmPosition','cgmDirection','cgmDirectionModifier','cgmIterator','cgmType','cgmTypeModifier','cgmNameRoot']
 
 def _hierarchyQueryFullPath(asMeta, fullPath):
     """listRelatives long names when wrapping results as meta (unambiguous resolve)."""

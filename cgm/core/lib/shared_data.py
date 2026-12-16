@@ -8,7 +8,8 @@ Website : https://github.com/jjburton/cgmTools/wiki
 """
 __MAYALOCAL = 'CORESHARE'
 
-l_cgmNameOrder = ('cgmDirection',
+l_cgmNameOrder = ('cgmNameRoot',#MRS name root: front-of-name token (Feature_MRSNameRoot.md)
+                  'cgmDirection',
                   'cgmDirectionModifier',
                   'cgmPosition',
                   'cgmPositionModifer',

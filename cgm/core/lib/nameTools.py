@@ -264,7 +264,7 @@ def get_objNameDict(obj,ignore=[False]):
                 nameObj = nameObj[0]
                 nameObjDict = get_objNameDict(nameObj)
                 #pprint.pprint(nameObjDict)
-                for k in 'cgmDirection','cgmPosition':
+                for k in 'cgmDirection','cgmPosition','cgmNameRoot':
                     #if nameObjDict.get(k) and namesDict.get(k):
                     try:namesDict.pop(k)
                     except:pass
