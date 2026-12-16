@@ -26,6 +26,7 @@ from cgm.core.mrs.lib import scene_export_utils as SCENEEXPORTUTIL
 #reload(SCENEUTILS)
 from cgm.core.lib import skinDat as SKINDAT
 import cgm.core.mrs.Builder as BUILDER
+import cgm.core.mrs.lib.puppet_utils as PUPPETUTILS
 import cgm.core.lib.mayaBeOdd_utils as MAYABEODD
 import cgm.core.cgmPy.validateArgs as VALID
 import cgm.core.tools.Project as PROJECT
@@ -9284,6 +9285,8 @@ def ExportScene(mode = -1,
 
             if _setNamespace:
                 _master = '{0}:master'.format(_setNamespace)
+                if not mc.objExists(_master):#name root puppets: '<ns>:<root>_master'
+                    _master = next((c for c in _rootCandidates if PUPPETUTILS.nameRoot_isMasterNull(c)),_master)
                 if mc.objExists(_master):
                     _chosen = _master
                     log.info("Set [{0}] selected namespace master: {1}".format(s, _chosen))
@@ -9300,7 +9303,7 @@ def ExportScene(mode = -1,
                     log.error("Set [{0}] has no valid export root candidates. Members: {1}".format(s, _setMembers))
                 continue
 
-            _masterCandidates = [c for c in _rootCandidates if c.split('|')[-1] == 'master']
+            _masterCandidates = [c for c in _rootCandidates if PUPPETUTILS.nameRoot_isMasterNull(c)]#'master' or '<nameRoot>_master'
             _chosenRoots = _masterCandidates if _masterCandidates else _rootCandidates
             if not _chosenRoots:
                 log.error("Set [{0}] has no valid export roots after candidate filtering.".format(s))

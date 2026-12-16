@@ -778,6 +778,92 @@ def anim_key(self,**kws):
     return _result
         
     
+#=============================================================================================================
+#>> Name root (cgmNameRoot): front-of-name token carried by the puppet (value = resolved root of the master block)
+#=============================================================================================================
+_str_nameRoot_attr = 'cgmNameRoot'
+_l_nameRoot_puppetLinks = ['masterSet','puppetSet','bakeSet','deleteSet','exportSet','displayLayer','controlLayer','armature']#objectSets / layers / armature do not DAG-inherit the root, so they carry the tag
+
+def nameRoot_puppetGroupName(value, base):
+    """
+    DAG group / masterNull name with the puppet root in front. value = puppet cgmNameRoot ('' = none) | base = e.g. 'master', 'rig'
+    """
+    return '{0}_{1}'.format(value,base) if value else base
+
+def nameRoot_ofPuppet(mPuppet):
+    """
+    The cgmNameRoot stored on the puppet ('' if none). mPuppet = cgmRigPuppet meta
+    """
+    if mPuppet and mPuppet.hasAttr(_str_nameRoot_attr):
+        return str(mPuppet.getMayaAttr(_str_nameRoot_attr) or '').strip()
+    return ''
+
+def nameRoot_tag(mObj, value):
+    """
+    Store (or clear when value is empty) cgmNameRoot on a puppet-owned node. Does not rename. Returns True if changed.
+    """
+    if not mObj:
+        return False
+    if value:
+        if (mObj.getMayaAttr(_str_nameRoot_attr) if mObj.hasAttr(_str_nameRoot_attr) else '') == value:
+            return False
+        mObj.doStore(_str_nameRoot_attr,value)
+        return True
+    if mObj.hasAttr(_str_nameRoot_attr):
+        ATTR.delete(mObj.mNode,_str_nameRoot_attr)
+        return True
+    return False
+
+def nameRoot_isMasterNull(node):
+    """
+    True if node (str) is a puppet masterNull. Names are 'master' or '<root>_master', so check the mClass tag for the prefixed form.
+    """
+    _short = str(node).split('|')[-1].split(':')[-1]
+    if _short == 'master':
+        return True
+    if not _short.endswith('_master') or not mc.objExists(node):
+        return False
+    return mc.attributeQuery('mClass',node=node,exists=True) and mc.getAttr('{0}.mClass'.format(node)) == 'cgmMasterNull'
+
+def nameRoot_apply(mPuppet, value):
+    """
+    Store the name root on the puppet and everything it owns, then rename them. mPuppet = cgmRigPuppet | value = str ('' clears).
+    Boundary: boundary log |nameRoot_apply|. Groups are only renamed once they exist (a first verify builds them with the root).
+    """
+    _str_func = 'nameRoot_apply'
+    log.info("|{0}| >> {1} | {2}".format(_str_func,mPuppet.p_nameShort,value))
+    value = value or ''
+
+    nameRoot_tag(mPuppet,value)
+    mMasterNull = mPuppet.getMessageAsMeta('masterNull')
+    nameRoot_tag(mMasterNull,value)
+    _l_owned = []
+    for _link in _l_nameRoot_puppetLinks:
+        mOwned = mPuppet.getMessageAsMeta(_link)
+        if mOwned:
+            nameRoot_tag(mOwned,value)
+            _l_owned.append(mOwned)
+
+    mPuppet.doName()#puppet, masterControl, puppetSet, rootJoint, displayLayer
+    for mOwned in _l_owned:
+        try:mOwned.doName()
+        except Exception as err:
+            log.warning("|{0}| >> doName failed on {1}: {2}".format(_str_func,mOwned,err))
+
+    if mMasterNull:
+        mMasterNull.rename(nameRoot_puppetGroupName(value,'master'))
+        for attr in ['rig','deform','noTransform','geo','skeleton','parts','worldSpaceObjects','puppetSpaceObjects','spacePivots']:
+            mGroup = mMasterNull.getMessageAsMeta(attr+'Group')
+            if mGroup:
+                mGroup.rename(nameRoot_puppetGroupName(value,attr))
+    mArmature = mPuppet.getMessageAsMeta('armature')
+    if mArmature:
+        for attr in 'geo','skeleton':
+            mGroup = mArmature.getMessageAsMeta(attr+'Group')
+            if mGroup:
+                mGroup.rename(nameRoot_puppetGroupName(value,attr))
+    return True
+
 @cgmGEN.Timer
 def layer_verify(self,**kws):
     _str_func = ' layer_verify'.format(self)
@@ -788,6 +874,7 @@ def layer_verify(self,**kws):
         
         ATTR.copy_to(self.mNode,'cgmName',mLayer.mNode,driven='target')
         mLayer.doStore('cgmName','main')
+        nameRoot_tag(mLayer,nameRoot_ofPuppet(self))
         mLayer.doName()
         self.connectChildNode(mLayer.mNode,'displayLayer')
         
@@ -796,6 +883,7 @@ def layer_verify(self,**kws):
         
         #ATTR.copy_to(self.mNode,'cgmName',mLayer.mNode,driven='target')
         mLayer.doStore('cgmName','control')
+        nameRoot_tag(mLayer,nameRoot_ofPuppet(self))
         mLayer.doName()
         self.connectChildNode(mLayer.mNode,'controlLayer')
     
@@ -818,6 +906,7 @@ def armature_verify(self):
         mArmature = self.getMessageAsMeta('armature')
         
     ATTR.copy_to(self.mNode,'cgmName',mArmature.mNode,driven='target')
+    nameRoot_tag(mArmature,nameRoot_ofPuppet(self))
     mArmature.addAttr('puppet',attrType = 'messageSimple')
     if not mArmature.connectParentNode(self.mNode,'puppet','armature'):
         raise Exception("Failed to connect masterNull to puppet network!")
@@ -857,7 +946,7 @@ def armature_verify(self):
         mArmature.connectChildNode(mGroup,_plug)
         mGroup.p_parent = mArmature
         mGroup.dagLock(True)
-        mGroup.rename(attr)        
+        mGroup.rename(nameRoot_puppetGroupName(nameRoot_ofPuppet(self),attr))
 
         log.debug("|{0}| >> attr: {1} | mGroup: {2}".format(_str_func, attr, mGroup))    
     return
@@ -887,7 +976,7 @@ def armature_remove(self):
                 mGroup.p_parent = self.masterNull.noTransformGroup
             else:
                 mGroup.p_parent = self.masterControl
-            mGroup.rename("{0}_grp".format(attr))
+            mGroup.rename(nameRoot_puppetGroupName(nameRoot_ofPuppet(self),"{0}_grp".format(attr)))
             mGroup.dagLock(True)
             
         else:
@@ -998,11 +1087,13 @@ def qss_verify(self,puppetSet=True,bakeSet=True,deleteSet=False, exportSet = Fal
     log.debug("|{0}| >> ...".format(_str_func)+cgmGEN._str_hardBreak)
     log.debug(self)
     
+    _root = nameRoot_ofPuppet(self)#objectSets do not DAG-inherit, so each carries the puppet root
     mMasterSet = self.getMessageAsMeta('masterSet')
     if not mMasterSet:
         mMasterSet = cgmMeta.cgmObjectSet(setType='tdSet',qssState=True)
         mMasterSet.connectParentNode(self.mNode,'puppet','masterSet')
         mMasterSet.doStore('cgmName','master')
+    nameRoot_tag(mMasterSet,_root)
     mMasterSet.doName()
     
     log.debug("|{0}| >> masterSet: {1}".format(_str_func,mMasterSet))    
@@ -1018,6 +1109,7 @@ def qss_verify(self,puppetSet=True,bakeSet=True,deleteSet=False, exportSet = Fal
             #ATTR.copy_to(self.mNode,'cgmName',mSet.mNode,'cgmName',driven = 'target')
             mSet.doStore('cgmName','all')
             
+        nameRoot_tag(mSet,_root)
         mSet.doName()
         mMasterSet.addObj(mSet.mNode)
         
@@ -1033,6 +1125,7 @@ def qss_verify(self,puppetSet=True,bakeSet=True,deleteSet=False, exportSet = Fal
             #ATTR.copy_to(self.mNode,'cgmName',mSet.mNode,'cgmName',driven = 'target')
             mSet.doStore('cgmName','bake')
             #mSet.doStore('cgmTypeModifier','bake')
+        nameRoot_tag(mSet,_root)
         mSet.doName()
         mSet.purge()
         log.debug("|{0}| >> bakeSet: {1}".format(_str_func,mSet))
@@ -1054,6 +1147,7 @@ def qss_verify(self,puppetSet=True,bakeSet=True,deleteSet=False, exportSet = Fal
             #ATTR.copy_to(self.mNode,'cgmName',mSet.mNode,'cgmName',driven = 'target')
             #mSet.doStore('cgmTypeModifier','bake')
             mSet.doStore('cgmName','delete')
+        nameRoot_tag(mSet,_root)
         mSet.doName()
         mSet.purge()
         mMasterSet.addObj(mSet.mNode)
@@ -1073,6 +1167,7 @@ def qss_verify(self,puppetSet=True,bakeSet=True,deleteSet=False, exportSet = Fal
             #ATTR.copy_to(self.mNode,'cgmName',mSet.mNode,'cgmName',driven = 'target')
             #mSet.doStore('cgmTypeModifier','bake')
             mSet.doStore('cgmName','export')
+        nameRoot_tag(mSet,_root)
         mSet.doName()
         mSet.purge()
         mMasterSet.addObj(mSet.mNode)        
@@ -1104,7 +1199,7 @@ def groups_verify(self):
             mGroup = mMasterNull.doCreateAt(setClass=True)
             mGroup.connectParentNode(mMasterNull.mNode,'puppet', attr+'Group')
             
-        mGroup.rename(attr)
+        mGroup.rename(nameRoot_puppetGroupName(nameRoot_ofPuppet(self),attr))
         log.debug("|{0}| >> attr: {1} | mGroup: {2}".format(_str_func, attr, mGroup))
 
         # Few Case things

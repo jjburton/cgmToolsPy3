@@ -4050,6 +4050,12 @@ class cgmRigPuppet(cgmMeta.cgmNode):
                 ATTR.set_message(mRigBlock.mNode, _moduleLink, self.mNode,simple = True)
                 ATTR.set_message(self.mNode, 'rigBlock', mRigBlock.mNode,simple = True)            
         
+        # Name root: the master block's resolved cgmNameRoot is stored on the puppet before layers / masterNull / groups / sets are named
+        mRigBlock = self.getMessageAsMeta('rigBlock')
+        if mRigBlock:
+            if PUPPETUTILS.nameRoot_tag(self,BLOCKUTILS.nameRoot_get(mRigBlock)):
+                self.doName()
+        
         # Layers ---------------------------------------------------------------------------            
         self.atUtils('layer_verify')
 
@@ -4153,6 +4159,8 @@ class cgmRigPuppet(cgmMeta.cgmNode):
                 mMasterNull = self.masterNull
 
             ATTR.copy_to(self.mNode,'cgmName',mMasterNull.mNode,driven='target')
+            _nameRoot = PUPPETUTILS.nameRoot_ofPuppet(self)
+            PUPPETUTILS.nameRoot_tag(mMasterNull,_nameRoot)
             mMasterNull.addAttr('puppet',attrType = 'messageSimple')
             if not mMasterNull.connectParentNode(self.mNode,'puppet','masterNull'):
                 raise Exception("Failed to connect masterNull to puppet network!")
@@ -4167,7 +4175,7 @@ class cgmRigPuppet(cgmMeta.cgmNode):
 
             #See if it's named properly. Need to loop back after scene stuff is querying properly
             #mMasterNull.doName()
-            mMasterNull.rename('master')#mMasterNull.cgmName)
+            mMasterNull.rename(PUPPETUTILS.nameRoot_puppetGroupName(_nameRoot,'master'))#mMasterNull.cgmName)
             mc.editDisplayLayerMembers(self.displayLayer.mNode, mMasterNull.mNode,noRecurse=True)
 
             

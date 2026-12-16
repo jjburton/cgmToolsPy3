@@ -1086,9 +1086,12 @@ def settings_pullFromDeformation(mPuppets = None, test = 1):
 
 #
 def gather_worldStuff(groupTo = 'worldStuff',parent=True):
+    import cgm.core.mrs.lib.puppet_utils as PUPPETUTILS#local: puppet_utils -> block_utils -> post_utils would cycle at load
     ml = []
     for mObj in cgmMeta.asMeta(mc.ls('|*', type = 'transform')):
         if mObj.p_nameBase in ['cgmLightGroup','master','main','cgmRigBlocksGroup']:
+            continue
+        if PUPPETUTILS.nameRoot_isMasterNull(mObj.mNode):#'<root>_master' when the puppet has a name root
             continue
         
         _type =  mObj.getMayaType()
@@ -1457,7 +1460,7 @@ def setup_limits(d_limits = {}):
             print(o)
     print((log_msg(_str_func,cgmGEN._str_hardBreak)))
     
-def zUpRoot(master = None, root='rootMotion_jnt', rootAnim = 'rootMotion_anim'):
+def zUpRoot(master = None, root=None, rootAnim = None):
     if master is None:
         mObj = cgmMeta.asMeta(sl=1)
         if len(mObj) != 1:
@@ -1469,6 +1472,15 @@ def zUpRoot(master = None, root='rootMotion_jnt', rootAnim = 'rootMotion_anim'):
         if not mMaster:
             log.error("Expected master to be {}. Found {}".format(master, mMaster))
             return
+
+    if root is None or rootAnim is None:
+        import cgm.core.mrs.lib.puppet_utils as PUPPETUTILS#local: puppet_utils -> block_utils -> post_utils would cycle at load
+        #defaults carry the puppet name root: <root>_rootMotion_jnt
+        _nameRoot = (mMaster.getMayaAttr('cgmNameRoot') or '') if mMaster.hasAttr('cgmNameRoot') else ''
+        if root is None:
+            root = PUPPETUTILS.nameRoot_puppetGroupName(_nameRoot,'rootMotion_jnt')
+        if rootAnim is None:
+            rootAnim = PUPPETUTILS.nameRoot_puppetGroupName(_nameRoot,'rootMotion_anim')
 
     mRoot = cgmMeta.validateObjArg(root)
     if not mRoot:

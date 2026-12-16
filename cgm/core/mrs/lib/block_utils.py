@@ -940,7 +940,16 @@ def nameRoot_sync(self, progressBar = True):
             if _progressBar:
                 CGMUI.doEndMayaProgressBar(_progressBar)
 
-        # TODO nameRoot: puppet apply (agent 2)
+        #puppet: the block root's resolved value names the puppet, masterNull, groups, sets and layers. Never fail a block rename over it.
+        try:
+            mRoot = self.p_blockRoot or self
+            if mRoot.mNode in _l_done:
+                mPuppet = puppet_get(mRoot)
+                if mPuppet and mPuppet.mClass == 'cgmRigPuppet':
+                    import cgm.core.mrs.lib.puppet_utils as PUPPETUTILS#local: puppet_utils imports this module at load
+                    PUPPETUTILS.nameRoot_apply(mPuppet,nameRoot_get(mRoot))
+        except Exception as err:
+            log.warning("|{0}| >> Puppet name root apply failed (block names are done) | {1}: {2}".format(_str_func,_short,err))
         return _l_done
     except Exception as err:cgmGEN.cgmExceptCB(Exception,err)
 
