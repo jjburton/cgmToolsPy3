@@ -157,8 +157,11 @@ def get_uiString(self,showSide=True, skip = []):
                 _l_report.append( _d_scrollList_shorts.get(_v,_v) )
                 
                                     
+        if nameRoot_isSet(self):#inherit rows show nothing
+            _l_report.insert(0, nameRoot_get(self) or '(no root)')
+
         l_name = []
-        
+
         #l_name.append( ATTR.get(_short,'blockType').capitalize() )
         _cgmName = self.getMayaAttr('cgmName')
         _cgmNameMod = nameModifier_get(self)
@@ -911,6 +914,8 @@ def nameRoot_sync(self, progressBar = True):
                 _v = nameRoot_cacheWrite(mB)
                 _vSrc, mSrc = nameRoot_resolve(mB)
                 log.info("|{0}| >> {1} nameRoot: {2} (from {3})".format(_str_func,mB.p_nameShort,_v,mSrc.p_nameShort if mSrc else None))
+                if mB.getMessage('moduleTarget'):
+                    module_verify(mB)#re-sync module name tags (cgmNameRoot copied from the resolved value)
                 mB.doName()
                 _l_done.append(mB.mNode)
 
@@ -1069,7 +1074,16 @@ def doName(self):
                 """
     _blockType = ATTR.get(_short,'blockType')
     _d['cgmType'] = _blockType + 'Block'
-    
+
+    #Name root: resolved (inherited) value, cached on inherit blocks
+    _root = nameRoot_cacheWrite(self)
+    if _root:
+        _d['cgmNameRoot'] = _root
+    else:
+        _d.pop('cgmNameRoot',None)
+    if _root or self.hasAttr(_str_nameRootMode_attr):
+        log.info("|{0}| >> nameRoot resolved: {1} (from {2})".format(_str_func,_root,(nameRoot_resolve(self)[1] or self).p_nameShort))
+
     pprint.pprint(_d)
     """
         if self.getMayaAttr('position'):
@@ -3306,6 +3320,10 @@ def prerigHandles_getNameDat(self, nameHandles = False, count = None, **kws):
         _val = mModule.getMayaAttr(s)
         if _val and _val not in ['none','None','False']:
             _nameDict[s] = _val    
+    
+    _root = nameRoot_get(self)#resolved (inherited) value, not the cached attr
+    if _root:
+        _nameDict['cgmNameRoot'] = _root
     """
     if mModule.getMayaAttr('cgmDirection'):
         _nameDict['cgmDirection'] = [mModule.mNode,'cgmDirection']
@@ -3353,6 +3371,8 @@ def prerigHandles_getNameDat(self, nameHandles = False, count = None, **kws):
             log.debug("|{0}| >>  nameHandles on. Same length...".format(_str_func))
             for i,mHandle in enumerate(ml_prerigHandles):
                 _dict = l_res[i]
+                if not _dict.get('cgmNameRoot') and mHandle.hasAttr('cgmNameRoot'):
+                    ATTR.delete(mHandle.mNode,'cgmNameRoot')#root removed: don't leave a stale tag
                 for k,v in list(_dict.items()):
                     if issubclass(type(v),list):
                         ATTR.copy_to(v[0],v[1], toObject=mHandle.mNode,toAttr=k,driven='target')
@@ -3390,6 +3410,10 @@ def skeleton_getNameDictBase(self):
         _val = self.getMayaAttr(s)
         if _val and _val not in ['none','None','False']:
             _nameDict[s] = _val
+    
+    _root = nameRoot_get(self)#resolved (inherited) value, not the cached attr
+    if _root:
+        _nameDict['cgmNameRoot'] = _root
     """
     if mModule.getMayaAttr('cgmDirection'):
         _nameDict['cgmDirection'] = mModule.cgmDirection
@@ -3440,6 +3464,10 @@ def skeleton_getNameDicts(self, combined = False, count = None, iterName= None, 
         _val = mModule.getMayaAttr(s)
         if _val and _val not in ['none','None','False']:
             _nameDict[s] = _val
+    
+    _root = nameRoot_get(self)#resolved (inherited) value, not the cached attr
+    if _root:
+        _nameDict['cgmNameRoot'] = _root
     """
     if mModule.getMayaAttr('cgmDirection'):
         _nameDict['cgmDirection'] = mModule.cgmDirection
@@ -4275,6 +4303,16 @@ def blockParent_set(self, parent = False, attachPoint = None, setBuildProfile = 
             if setBuildProfile and mParent.hasAttr('buildProfile'):
                 log.debug("|{0}| >>  buildProfile_load...".format(_str_func))
                 self.atUtils('buildProfile_load', mParent.getMayaAttr('buildProfile'))
+
+        #Name root: a new parent can change the inherited value. Never fail a parent op over naming.
+        #(RigBlocks.__init__ applies blockParent after verify/doName, so the block's attrs exist by now.)
+        try:
+            _root = nameRoot_get(self)
+            if _root != (self.getMayaAttr('cgmNameRoot') or ''):
+                log.info("|{0}| >> name root changed by parent: {1} | resyncing {2}".format(_str_func,_root,self.p_nameShort))
+                nameRoot_sync(self)
+        except Exception as err:
+            log.warning("|{0}| >> name root resync failed: {1} | {2}".format(_str_func,self.p_nameShort,err))
     except Exception as err:
         cgmGEN.cgmException(Exception,err)
 
@@ -4767,7 +4805,8 @@ def blockMirror_settings(blockSource, blockMirror = None,
         
                 
         _mask = ['side','version','blockState','baseAim','baseAimY','cgmDirection','castVector',
-                 'cgmNameModifier']#name modifier is side-agnostic; synced via nameModifier_set below (no Pos/Neg swap)
+                 'cgmNameModifier',
+                 'nameRootMode','cgmNameRoot']#name modifier is side-agnostic; synced via nameModifier_set below (no Pos/Neg swap). Name root: synced via nameRoot_set (it writes the mirror)
 
         _srcNameMod = nameModifier_get(mSource)
         if _srcNameMod != nameModifier_get(mTarget):
@@ -4869,6 +4908,8 @@ def blockMirror_settings2():
             if a == 'cgmNameModifier':#block name modifier: route through the setter so module tags + names resync
                 if (v or '') != nameModifier_get(self):
                     nameModifier_set(self,v or None)
+                continue
+            if a in ('nameRootMode','cgmNameRoot'):#applied after the loop via nameRoot_set (on inherit blocks cgmNameRoot is only a resolved cache)
                 continue
             _current = ATTR.get(_short,a)
             if _current != v:
@@ -5253,8 +5294,9 @@ def blockDat_controlEntry_apply(mObj, d_entry, l_warnings=None):
             log.warning(cgmGEN.logString_msg(_str_func, "{0} | {1}".format(mObj.p_nameShort, err)))
         return False
 
-def blockDat_matchHandlesByNames(ml_handles, names, _str_func, l_warnings=None):
-    """Map blockDat list indices to live handles by saved name (p_nameBase)."""
+def blockDat_matchHandlesByNames(ml_handles, names, _str_func, l_warnings=None, savedNameRoot=''):
+    """Map blockDat list indices to live handles by saved name (p_nameBase). Exact match first, then with the name root
+    (handle's cgmNameRoot tag | savedNameRoot from the saved ud) stripped from both sides, so a root change still matches."""
     md_match = {}
     if not names:
         return md_match
@@ -5267,6 +5309,14 @@ def blockDat_matchHandlesByNames(ml_handles, names, _str_func, l_warnings=None):
             if mHandle.p_nameBase == name or mHandle.p_nameShort == name:
                 _found = mHandle
                 break
+        if not _found and (savedNameRoot or any(h.getMayaAttr('cgmNameRoot') for h in ml_handles)):
+            _nameStripped = nameRoot_strip(name, savedNameRoot)
+            for mHandle in ml_handles:
+                if mHandle in _matched:
+                    continue
+                if nameRoot_strip(mHandle.p_nameBase, mHandle.getMayaAttr('cgmNameRoot') or '') == _nameStripped:
+                    _found = mHandle
+                    break
         if _found:
             md_match[i] = _found
             _matched.append(_found)
@@ -5480,7 +5530,8 @@ def blockDat_load_state(self,state = None,blockDat = None, d_warnings = None, ov
                 log.warning(msg)
                 if _l_warnings is not None:
                     _l_warnings.append(msg)
-            md_match = blockDat_matchHandlesByNames(ml_handles, _names, _str_func, _l_warnings)
+            md_match = blockDat_matchHandlesByNames(ml_handles, _names, _str_func, _l_warnings,
+                                                   savedNameRoot=(blockDat.get('ud') or {}).get('cgmNameRoot') or '')
             if not md_match:
                 for i, mHandle in enumerate(ml_handles):
                     md_match[i] = mHandle
@@ -5672,6 +5723,8 @@ def blockDat_load(self, blockDat = None,
                 if (v or '') != nameModifier_get(self):
                     nameModifier_set(self,v or None)
                 continue
+            if a in ('nameRootMode','cgmNameRoot'):#applied after the loop via nameRoot_set (on inherit blocks cgmNameRoot is only a resolved cache)
+                continue
             _current = ATTR.get(_short,a)
             if _current != v:
                 try:
@@ -5687,6 +5740,9 @@ def blockDat_load(self, blockDat = None,
                     for arg in err.args:
                         log.error(arg)                      
     
+        if _ud.get('nameRootMode') == 'set':#saved block authored a name root; sync=False: names refresh with the state load / next doName
+            nameRoot_set(self,_ud.get('cgmNameRoot'),'set',sync=False,mirror=False)
+
         if _udFail:
             log.warning(cgmGEN.logString_sub(_str_func,'UD Fails'))
             pprint.pprint(_udFail)
@@ -5872,6 +5928,8 @@ def blockDat_load_prefactor(self, blockDat = None,
                 if (v or '') != nameModifier_get(self):
                     nameModifier_set(self,v or None)
                 continue
+            if a in ('nameRootMode','cgmNameRoot'):#applied after the loop via nameRoot_set (on inherit blocks cgmNameRoot is only a resolved cache)
+                continue
             _current = ATTR.get(_short,a)
             if _current != v:
                 try:
@@ -5887,6 +5945,9 @@ def blockDat_load_prefactor(self, blockDat = None,
                     for arg in err.args:
                         log.error(arg)                      
     
+        if _ud.get('nameRootMode') == 'set':#saved block authored a name root; sync=False: names refresh with the state load / next doName
+            nameRoot_set(self,_ud.get('cgmNameRoot'),'set',sync=False,mirror=False)
+
         if _udFail:
             log.error("|{0}| >> UD Fails...".format(_str_func) + '-'*80)
             pprint.pprint(_udFail)
@@ -8586,7 +8647,7 @@ def skeleton_getBind(self,select=False, tag = False, warn = True):
             if tag:
                 for mJnt in ml_joints:
                     _name = mJnt.mNode#...get our name string to avoid multiple calls
-                    _tag = NAMETOOLS.get_combinedNameDict(_name,['cgmDirection','cgmType'])#...get tag via name dict without direction or type
+                    _tag = NAMETOOLS.get_combinedNameDict(_name,['cgmDirection','cgmType','cgmNameRoot'])#...get tag via name dict without direction or type
                     
                 
                     d = mJnt.getNameDict()#...get name dict
@@ -9129,8 +9190,14 @@ def module_verify(self,moduleType = None, moduleLink = 'moduleTarget',**kws):
         
         def checkAttrs(mModule):
             #Block modifier folds into the module cgmName; never copied as the module's own cgmNameModifier
-            _nameDict = self.getNameDict(ignore=['cgmType','cgmNameModifier'])
+            _nameDict = self.getNameDict(ignore=['cgmType','cgmNameModifier','cgmNameRoot'])
             _nameDict.pop('cgmNameModifier',None)
+            _nameDict.pop('cgmNameRoot',None)
+            _root = nameRoot_cacheWrite(self)#resolved value, not the raw attr
+            if _root:
+                _nameDict['cgmNameRoot'] = _root
+            elif mModule.hasAttr('cgmNameRoot'):
+                ATTR.delete(mModule.mNode,'cgmNameRoot')
 
             if not _nameDict.get('cgmName'):
                 _nameDict['cgmName'] = kws.get('moduleType',self.blockType)
@@ -9995,7 +10062,7 @@ def get_partName(self):
     log.debug("|{0}| >>  {1}".format(_str_func,self)+ '-'*80)
     
     #try:#Quick select sets ================================================================
-    _d = NAMETOOLS.get_objNameDict(self.mNode,['cgmType'])
+    _d = NAMETOOLS.get_objNameDict(self.mNode,['cgmType','cgmNameRoot'])#root enters via nameRoot_partNamePrefix
     if not _d.get('cgmName'):
         _d['cgmName'] = self.getMayaAttr('blockType')
     else:
@@ -10004,6 +10071,9 @@ def get_partName(self):
     
     _str= NAMETOOLS.returnCombinedNameFromDict(_d)
     log.debug("|{0}| >>  str: {1}".format(_str_func,_str))
+    _prefix = nameRoot_partNamePrefix(self)
+    if _prefix:
+        _str = '{0}_{1}'.format(_prefix,_str)
     return STRINGS.stripInvalidChars(_str)
 
 
@@ -13609,7 +13679,8 @@ def snapShot_set(self, md_dat = None, sizeMethod = 'bb', mainHandleNormalizeScal
                 return match(mCandidate)
             
             for mObj in md_ctrls[datSet]:
-                if mObj.getNameDict() == mDat['cgmTags']:
+                #name root dropped from both sides: a root change must not break the match
+                if {k:v for k,v in mObj.getNameDict().items() if k != 'cgmNameRoot'} == {k:v for k,v in mDat['cgmTags'].items() if k != 'cgmNameRoot'}:
                     log.info(cgmGEN.logString_msg(_str_func, "cgmTag Validated | {0}".format(mDat['cgmTags'])))
                     return match(mObj)
             
@@ -14082,7 +14153,7 @@ def get_handleScaleSpace(self,ml_objs = [], mBBHelper = None):
             
         _tag = mObj.getMayaAttr('handleTag')
         if not _tag:
-            _tag = mObj.p_nameBase.split('_')[0]
+            _tag = nameRoot_strip(mObj.p_nameBase, mObj.getMayaAttr('cgmNameRoot') or '').split('_')[0]#name root leads the base name
             
         _res[str(_tag)] = _l_v
         mLoc.delete()

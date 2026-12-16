@@ -4964,8 +4964,14 @@ class cgmRigModule(cgmMeta.cgmObject):
             if mRigBlock:
                 if not _b_nameDict:
                     #Block name modifier folds into cgmName (BLOCKUTILS.nameBase_fold); never copied as the module's own cgmNameModifier
-                    _nameDict_block = mRigBlock.getNameDict(ignore=['cgmType','cgmNameModifier'])
+                    _nameDict_block = mRigBlock.getNameDict(ignore=['cgmType','cgmNameModifier','cgmNameRoot'])
                     _nameDict_block.pop('cgmNameModifier',None)
+                    _nameDict_block.pop('cgmNameRoot',None)
+                    _root = BLOCKUTILS.nameRoot_cacheWrite(mRigBlock)#resolved value, not the raw attr
+                    if _root:
+                        _nameDict_block['cgmNameRoot'] = _root
+                    elif self.hasAttr('cgmNameRoot'):
+                        ATTR.delete(self.mNode,'cgmNameRoot')
                     _nameDict.update(_nameDict_block)
 
                     if not _nameDict.get('cgmName'):

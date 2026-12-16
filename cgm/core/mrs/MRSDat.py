@@ -67,6 +67,7 @@ from cgm.core.lib import shared_data as SHARED
 from cgm.core.lib import distance_utils as DIST
 #from cgm.core.mrs import ShapeDat as SHAPEDAT
 import cgm.core.mrs.RigBlocks as RIGBLOCKS
+import cgm.core.mrs.lib.block_utils as BLOCKUTILS
 from cgm.core.classes import GuiFactory as CGMUI
 mUI = CGMUI.mUI
 import cgm.core.lib.rigging_utils as CORERIG
@@ -807,10 +808,17 @@ def blockDat_load_state(self,state = None,
             log.warning(msg)
             
             _names = d_state['names']
+            _savedRoot = (blockDat.get('ud') or {}).get('cgmNameRoot') or ''#saved names carry this name root; strip it so a root change still matches
             for i,name in enumerate(_names):
+                _bFound = False
                 for mHandle in ml_handles:
                     if mHandle.p_nameShort == name:
                         md_match[i] = mHandle
+                        _bFound = True
+                if not _bFound and (_savedRoot or any(h.getMayaAttr('cgmNameRoot') for h in ml_handles)):
+                    for mHandle in ml_handles:
+                        if BLOCKUTILS.nameRoot_strip(mHandle.p_nameBase, mHandle.getMayaAttr('cgmNameRoot') or '') == BLOCKUTILS.nameRoot_strip(name,_savedRoot):
+                            md_match[i] = mHandle
                 if not md_match.get(i):
                     log.warning(cgmGEN.logString_msg(_str_func, "Couldn't find: {0} | {1}".format(i,name)))
                     
