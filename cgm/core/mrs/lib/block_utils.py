@@ -811,6 +811,10 @@ def nameRoot_validate(value):
         return (False,"Invalid name root: '{0}' is a side token.".format(_v))
     return (True,'')
 
+def nameRoot_ofNode(mObj):
+    """Name root a node carries: its own cgmNameRoot tag, else inherited up the DAG (get_tagInfo). '' when none. mObj = meta."""
+    return SEARCH.get_tagInfo(mObj.mNode,_str_nameRoot_attr) or ''
+
 def nameRoot_strip(name, value):
     """Strip a leading '<value>_' from a name. name = str | value = name root str. Unchanged when no match."""
     if value and name and name.startswith(value + '_'):
@@ -913,6 +917,15 @@ def nameRoot_sync(self, progressBar = True):
                     mc.refresh()
                 _v = nameRoot_cacheWrite(mB)
                 _vSrc, mSrc = nameRoot_resolve(mB)
+                #refresh stale tags on owned dag nodes (e.g. prerig handles stored by prerigHandles_getNameDat)
+                _ml_tagged = [mObj for mObj in (get_blockDagNodes(mB) or []) if mObj.mNode != mB.mNode and mObj.hasAttr(_str_nameRoot_attr)]
+                for mObj in _ml_tagged:
+                    if _v:
+                        if (mObj.getMayaAttr(_str_nameRoot_attr) or '') != _v:
+                            ATTR.set(mObj.mNode,_str_nameRoot_attr,_v)
+                    else:
+                        ATTR.delete(mObj.mNode,_str_nameRoot_attr)
+                log.debug("|{0}| >> {1} | refreshed {2} tagged nodes".format(_str_func,mB.p_nameShort,len(_ml_tagged)))
                 log.info("|{0}| >> {1} nameRoot: {2} (from {3})".format(_str_func,mB.p_nameShort,_v,mSrc.p_nameShort if mSrc else None))
                 if mB.getMessage('moduleTarget'):
                     module_verify(mB)#re-sync module name tags (cgmNameRoot copied from the resolved value)
@@ -5309,12 +5322,12 @@ def blockDat_matchHandlesByNames(ml_handles, names, _str_func, l_warnings=None, 
             if mHandle.p_nameBase == name or mHandle.p_nameShort == name:
                 _found = mHandle
                 break
-        if not _found and (savedNameRoot or any(h.getMayaAttr('cgmNameRoot') for h in ml_handles)):
+        if not _found and (savedNameRoot or any(nameRoot_ofNode(h) for h in ml_handles)):
             _nameStripped = nameRoot_strip(name, savedNameRoot)
             for mHandle in ml_handles:
                 if mHandle in _matched:
                     continue
-                if nameRoot_strip(mHandle.p_nameBase, mHandle.getMayaAttr('cgmNameRoot') or '') == _nameStripped:
+                if nameRoot_strip(mHandle.p_nameBase, nameRoot_ofNode(mHandle)) == _nameStripped:
                     _found = mHandle
                     break
         if _found:
@@ -14153,7 +14166,7 @@ def get_handleScaleSpace(self,ml_objs = [], mBBHelper = None):
             
         _tag = mObj.getMayaAttr('handleTag')
         if not _tag:
-            _tag = nameRoot_strip(mObj.p_nameBase, mObj.getMayaAttr('cgmNameRoot') or '').split('_')[0]#name root leads the base name
+            _tag = nameRoot_strip(mObj.p_nameBase, nameRoot_ofNode(mObj)).split('_')[0]#name root leads the base name
             
         _res[str(_tag)] = _l_v
         mLoc.delete()

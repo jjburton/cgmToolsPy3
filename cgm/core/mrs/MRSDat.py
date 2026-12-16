@@ -815,9 +815,9 @@ def blockDat_load_state(self,state = None,
                     if mHandle.p_nameShort == name:
                         md_match[i] = mHandle
                         _bFound = True
-                if not _bFound and (_savedRoot or any(h.getMayaAttr('cgmNameRoot') for h in ml_handles)):
+                if not _bFound and (_savedRoot or any(BLOCKUTILS.nameRoot_ofNode(h) for h in ml_handles)):
                     for mHandle in ml_handles:
-                        if BLOCKUTILS.nameRoot_strip(mHandle.p_nameBase, mHandle.getMayaAttr('cgmNameRoot') or '') == BLOCKUTILS.nameRoot_strip(name,_savedRoot):
+                        if BLOCKUTILS.nameRoot_strip(mHandle.p_nameBase, BLOCKUTILS.nameRoot_ofNode(mHandle)) == BLOCKUTILS.nameRoot_strip(name,_savedRoot):
                             md_match[i] = mHandle
                 if not md_match.get(i):
                     log.warning(cgmGEN.logString_msg(_str_func, "Couldn't find: {0} | {1}".format(i,name)))
