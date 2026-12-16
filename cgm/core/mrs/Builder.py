@@ -2030,6 +2030,15 @@ class ui_blockEditor(cgmUI.cgmGUI):
                                          'call':cgmGEN.Callback(self.uiFunc_blockCall,
                                                                 'atUtils','set_position',
                                                                 **{'ui':True})},
+                   'Name Root | Edit':{'ann':'Set / edit the name root: a front-of-name token inherited by the blocks under this one',
+                                       'call':cgmGEN.Callback(self.uiFunc_blockCall,
+                                                              'atUtils','nameRoot_uiPrompt', **{})},
+                   'Name Root | Inherit':{'ann':"Drop this block's own name root and inherit from the parent block",
+                                          'call':cgmGEN.Callback(self.uiFunc_blockCall,
+                                                                 'atUtils','nameRoot_inherit', **{})},
+                   'Name Root | Clear':{'ann':'No name root on this block and the blocks under it that inherit',
+                                        'call':cgmGEN.Callback(self.uiFunc_blockCall,
+                                                               'atUtils','nameRoot_clear', **{})},
                   'nameList | reset':{'ann':'Reset the name list to the profile',
                                  'call':cgmGEN.Callback(self.uiFunc_blockCall,
                                                         'atUtils','nameList_resetToProfile',
@@ -2917,6 +2926,11 @@ class ui_blockEditor(cgmUI.cgmGUI):
                               c = cgmGEN.Callback(self.uiFunc_blockCall,
                                                   'atUtils','set_nameTag', **{}),
                               ann='Change nameTag')
+                mUI.MelButton(_mRow,
+                              label='Name Root',ut='cgmUITemplate',
+                              c = cgmGEN.Callback(self.uiFunc_blockCall,
+                                                  'atUtils','nameRoot_uiPrompt', **{}),
+                              ann='Set / edit the name root: a front-of-name token inherited by child blocks')
                 if _nameIter:
                     mUI.MelButton(_mRow,
                                   label='NameIter',ut='cgmUITemplate',
@@ -5398,6 +5412,24 @@ class ui(cgmUI.cgmGUI):
                                                                          'atUtils','nameModifier_set',
                                                                          **{'contextMode':'self'})}
 
+        #Names: name root (all block types). Same target as the name modifier items
+        _b_nameRootSet = False
+        try:_b_nameRootSet = bool(_mNameModTarget) and BLOCKUTILS.nameRoot_isSet(_mNameModTarget)
+        except Exception:_b_nameRootSet = False
+        d_s['Names']['Name Root | Edit'] = {'ann':'Set / edit the name root: a front-of-name token inherited by the blocks under this one',
+                                            'call':cgmGEN.Callback(self.uiFunc_contextBlockCall,
+                                                                   'atUtils','nameRoot_uiPrompt',
+                                                                   **{'contextMode':'self'})}
+        d_s['Names']['Name Root | Inherit'] = {'ann':"Drop this block's own name root and inherit from the parent block (enabled when the block sets one)",
+                                               'en':_b_nameRootSet,
+                                               'call':cgmGEN.Callback(self.uiFunc_contextBlockCall,
+                                                                      'atUtils','nameRoot_inherit',
+                                                                      **{'contextMode':'self'})}
+        d_s['Names']['Name Root | Clear'] = {'ann':'No name root on this block and the blocks under it that inherit',
+                                             'call':cgmGEN.Callback(self.uiFunc_contextBlockCall,
+                                                                    'atUtils','nameRoot_clear',
+                                                                    **{'contextMode':'self'})}
+
         l_keys = sorted(d_s)
 
         l_check = ['Define','Form','Prerig','Skeleton','Rig','General','Mirror','Blockdat']
@@ -6730,6 +6762,30 @@ class ui(cgmUI.cgmGUI):
                                     label = 'Remove Name Modifier',
                                     ann = 'Remove the name modifier ({0}) without prompting'.format(_nameModifier),
                                     c = uiCallback_withUpdate(self,_mBlock,_mBlock.atBlockUtils,'nameModifier_set'))
+
+            #Name root: one resolve per menu build; a failure here must never stop the menu building
+            try:
+                _nameRoot, _mNameRootSrc = BLOCKUTILS.nameRoot_resolve(_mBlock)
+                _nameRootSet = BLOCKUTILS.nameRoot_isSet(_mBlock)
+                if _mNameRootSrc:
+                    _nameRootLabel = 'Name Root: {0} (from {1})'.format(_nameRoot or '(none)',_mNameRootSrc.p_nameShort)
+                else:
+                    _nameRootLabel = 'Name Root: (none)'
+                mUI.MelMenuItem(_popUp,
+                                label = _nameRootLabel,
+                                ann = 'Front-of-name token inherited by child blocks. Click to set / edit.',
+                                c = uiCallback_withUpdate(self,_mBlock,_mBlock.atBlockUtils,'nameRoot_uiPrompt'))
+                if _nameRootSet:
+                    mUI.MelMenuItem(_popUp,
+                                    label = 'Name Root: Inherit',
+                                    ann = "Drop this block's own name root and inherit from the parent block",
+                                    c = uiCallback_withUpdate(self,_mBlock,_mBlock.atBlockUtils,'nameRoot_inherit'))
+                mUI.MelMenuItem(_popUp,
+                                label = 'Name Root: Clear',
+                                ann = 'No name root on this block and the blocks under it that inherit',
+                                c = uiCallback_withUpdate(self,_mBlock,_mBlock.atBlockUtils,'nameRoot_clear'))
+            except Exception as err:
+                log.warning("|{0}| >> Name root menu items failed: {1}".format('popup',err))
 
             mUI.MelMenuItem(_popUp,
                             label ='Edit NameList',
