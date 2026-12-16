@@ -91,6 +91,7 @@ def get_moduleScaleNoTransformGroup(self, mScaler = False):
     if not self.mModule.getMessage('noTransformScaleGroup'):
         mGrp = self.mConstrainNull.doCreateAt()
         mGrp.addAttr('cgmName',self.d_module['partName'],lock=True)
+        import cgm.core.mrs.lib.block_utils as BLOCKUTILS#local: block_utils -> general_utils -> rigFrame_utils would cycle at load
         BLOCKUTILS.nameRoot_tagPartNode(self.mBlock, mGrp)
         mGrp.addAttr('cgmTypeModifier','noTransformScale',lock=True)
         mGrp.doName()
@@ -113,6 +114,7 @@ def get_spinGroup(self,mStart,mRoot,mControl):
     mSpinGroup = mStart.doGroup(False,False,asMeta=True)
     mSpinGroup.doCopyNameTagsFromObject(self.mModule.mNode, ignore = ['cgmName','cgmType'])	
     mSpinGroup.addAttr('cgmName','{0}NoFlipSpin'.format(self.d_module['partName']))
+    import cgm.core.mrs.lib.block_utils as BLOCKUTILS#local: block_utils -> general_utils -> rigFrame_utils would cycle at load
     BLOCKUTILS.nameRoot_tagPartNode(self.mBlock, mSpinGroup)
     mSpinGroup.doName()
 
@@ -555,6 +557,7 @@ def ik_rp(self,mStart,mEnd,ml_ikFrame = None,
         mSpinGroup = mStart.doGroup(False,False,asMeta=True)
         mSpinGroup.doCopyNameTagsFromObject(self.mModule.mNode, ignore = ['cgmName','cgmType'])	
         mSpinGroup.addAttr('cgmName','{0}NoFlipSpin'.format(self.d_module['partName']))
+        import cgm.core.mrs.lib.block_utils as BLOCKUTILS#local: block_utils -> general_utils -> rigFrame_utils would cycle at load
         BLOCKUTILS.nameRoot_tagPartNode(self.mBlock, mSpinGroup)
         mSpinGroup.doName()
         ATTR.set(mSpinGroup.mNode, 'rotateOrder', self.d_orientation['str'])
@@ -684,6 +687,7 @@ def ik_rp(self,mStart,mEnd,ml_ikFrame = None,
         log.debug("|{0}| >> mid IK driver.".format(_str_func))
         mMidControlDriver = mIKMid.doCreateAt()
         mMidControlDriver.addAttr('cgmName','{0}_midIK'.format(self.d_module['partName']))
+        import cgm.core.mrs.lib.block_utils as BLOCKUTILS#local: block_utils -> general_utils -> rigFrame_utils would cycle at load
         BLOCKUTILS.nameRoot_tagPartNode(self.mBlock, mMidControlDriver)
         mMidControlDriver.addAttr('cgmType','driver')
         mMidControlDriver.doName()
@@ -774,6 +778,7 @@ def get_spinGroup(self):
         mSpinGroup = mStart.doGroup(False,False,asMeta=True)
         mSpinGroup.doCopyNameTagsFromObject(self.mModule.mNode, ignore = ['cgmName','cgmType'])	
         mSpinGroup.addAttr('cgmName','{0}NoFlipSpin'.format(self.d_module['partName']))
+        import cgm.core.mrs.lib.block_utils as BLOCKUTILS#local: block_utils -> general_utils -> rigFrame_utils would cycle at load
         BLOCKUTILS.nameRoot_tagPartNode(self.mBlock, mSpinGroup)
         mSpinGroup.doName()
     
