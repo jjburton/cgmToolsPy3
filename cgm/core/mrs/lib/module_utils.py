@@ -1261,12 +1261,19 @@ def mirror_get(self,recheck=False):
             log.debug("|{0}| >>  Stored moduleMirror found: {1}".format(_str_func,mMirror))
             return mMirror[0]
     
+    _nameRoot = nameRoot_ofModule(self)#Same part names can live under different name roots (Bot_R_arm vs Catcher_R_arm)
     mRigBlock = self.getMessageAsMeta('rigBlock')
     if mRigBlock:
         try:
-            return mRigBlock.blockMirror.moduleTarget
+            mTarget = mRigBlock.blockMirror.moduleTarget
         except:
-            pass
+            mTarget = None
+        if mTarget:
+            _targetRoot = nameRoot_ofModule(mTarget)
+            if _targetRoot == _nameRoot:
+                log.info("|{0}| blockMirror target: {1} (root '{2}') -> {3} (root '{4}')".format(_str_func,self.p_nameShort,_nameRoot,mTarget.p_nameShort,_targetRoot))
+                return mTarget
+            log.warning("|{0}| blockMirror target root mismatch, ignored: {1} (root '{2}') -> {3} (root '{4}')".format(_str_func,self.p_nameShort,_nameRoot,mTarget.p_nameShort,_targetRoot))
     
         
     l_direction = ['left','right']
@@ -1284,8 +1291,6 @@ def mirror_get(self,recheck=False):
         d[plug] = tags_self.get(plug, False)
         
     log.debug("|{0}| >>  looking for: {1}".format(_str_func,d))
-    _nameRoot = nameRoot_ofModule(self)#Same part names can live under different name roots (Bot_R_arm vs Catcher_R_arm)
-
     mModulePuppet  = self.getMessage('modulePuppet',asMeta=True)
     
     log.debug("|{0}| >> mModulePuppet: {1}".format(_str_func,mModulePuppet))
