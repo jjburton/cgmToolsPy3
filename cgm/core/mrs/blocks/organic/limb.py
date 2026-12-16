@@ -6493,7 +6493,7 @@ def rig_digitShapes(self):
     
             CORERIG.shapeParent_in_place(mRoot.mNode,mRootCrv.mNode, False)
             
-            for a in 'cgmName','cgmDirection','cgmModifier':
+            for a in 'cgmName','cgmDirection','cgmModifier','cgmNameRoot':
                 if ATTR.get(_short_module,a):
                     ATTR.copy_to(_short_module,a,mRoot.mNode,driven='target')
             mRoot.doStore('cgmTypeModifier','root')
@@ -6586,7 +6586,7 @@ def rig_digitShapes(self):
         
             CORERIG.shapeParent_in_place(mLimbRoot.mNode,mRootCrv.mNode, False)
         
-            for a in 'cgmName','cgmDirection','cgmModifier':
+            for a in 'cgmName','cgmDirection','cgmModifier','cgmNameRoot':
                 if ATTR.get(_short_module,a):
                     ATTR.copy_to(_short_module,a,mLimbRoot.mNode,driven='target')
                     

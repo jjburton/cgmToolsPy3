@@ -72,12 +72,17 @@ def get_partName(self):
     log.debug("|{0}| >>  {1}".format(_str_func,self)+ '-'*80)
     
     #try:#Quick select sets ================================================================
-    _d = NAMETOOLS.get_objNameDict(self.mNode,['cgmType'])
+    _d = NAMETOOLS.get_objNameDict(self.mNode,['cgmType','cgmNameRoot'])
     if not _d.get('cgmName'):
         _d['cgmTypeModifier'] = self.getMayaAttr('moduleType')
     log.debug("|{0}| >>  d: {1}".format(_str_func,_d))
     
     _str= NAMETOOLS.returnCombinedNameFromDict(_d)
+    #Name root override (a differing block root only; the puppet value rides on the master/puppet nodes) -> prefix. block_utils reached via atUtils (module_utils/general_utils/block_utils import cycle)
+    _mBlock = self.getMessageAsMeta('rigBlock')
+    _prefix = _mBlock.atUtils('nameRoot_partNamePrefix') if _mBlock else ''
+    if _prefix:
+        _str = '{0}_{1}'.format(_prefix,_str)
     log.debug("|{0}| >>  str: {1}".format(_str_func,_str))
     return STRINGS.stripInvalidChars(_str)
 
@@ -239,6 +244,9 @@ def verify_faceObjectSet(self):
         
         mRigNull.connectChildNode(mFaceSet.mNode,'faceSet')        
         mFaceSet.doStore('cgmName',"{0}_face".format(get_partName(mParentModule)))
+        _mTagBlock = mParentModule.getMessageAsMeta('rigBlock') or self.getMessageAsMeta('rigBlock')#blockless: untagged
+        if _mTagBlock:
+            _mTagBlock.atUtils('nameRoot_tagPartNode',mFaceSet)
         mFaceSet.doName()
         
         if mPuppetSet:

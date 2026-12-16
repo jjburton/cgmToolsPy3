@@ -957,7 +957,7 @@ def rig_shapes_bezier_main_name_from_prerig(self, mMain, int_prerigIdx):
         return False
     # Same call/count as segment.py prerig naming (default count = numControls); [node, attr] values resolve like nameHandles.
     d_nameDat = mBlock.atUtils('prerigHandles_getNameDat', False)[int_prerigIdx]
-    for k in ('cgmName', 'cgmDirection', 'cgmPosition'):
+    for k in ('cgmName', 'cgmDirection', 'cgmPosition', 'cgmNameRoot'):
         v = d_nameDat.get(k)
         if v is None:
             continue

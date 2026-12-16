@@ -2400,7 +2400,7 @@ def rig_skeleton(self):
                         mMidIK = mHelper.doCreateAt('joint')#ml_rigJoints[0]
                         #Side/modifier go in as tags (not baked into cgmName) so they are not lost or doubled
                         _short_module = self.mModule.mNode
-                        _l_tagCopy = [a for a in ('cgmDirection','cgmModifier') if ATTR.get(_short_module,a)]
+                        _l_tagCopy = [a for a in ('cgmDirection','cgmModifier','cgmNameRoot') if ATTR.get(_short_module,a)]
                         _nameSet = NAMETOOLS.combineDict( mBlock.getNameDict(ignore=['cgmType'] + _l_tagCopy))
 
                         mMidIK.doStore('cgmName', '{}_midIK_{}'.format(_nameSet,i))
@@ -2551,7 +2551,7 @@ def _head_module_side_tags_name(mObj, short_module, str_func, label):
     already carries its own name tag, and copying the module's would change centre names.
     A tag is only copied when the module has a value, so centre heads name as before.
     """
-    for a in 'cgmDirection','cgmModifier':
+    for a in 'cgmDirection','cgmModifier','cgmNameRoot':
         if ATTR.get(short_module,a):
             ATTR.copy_to(short_module,a,mObj.mNode,driven='target')
     mObj.doName()
@@ -2607,7 +2607,7 @@ def rig_shapes(self):
             mLookAt = cgmMeta.validateObjArg(ikCurve,'cgmObject',setClass=True)
             mLookAt.p_position = _ikPos
             
-            for a in 'cgmName','cgmDirection','cgmModifier':
+            for a in 'cgmName','cgmDirection','cgmModifier','cgmNameRoot':
                 if ATTR.get(_short_module,a):
                     ATTR.copy_to(_short_module,a,mLookAt.mNode,driven='target')
             #mIK.doStore('cgmName','head')
@@ -2806,7 +2806,7 @@ def rig_shapes(self):
             mSettings = mShape.doDuplicate(po=False)
             mSettings.p_parent = False
             log.info("|{0}| >> settings source module: {1} | side: {2}".format(_str_func, _short_module, _side))
-            for a in 'cgmName','cgmDirection','cgmModifier':
+            for a in 'cgmName','cgmDirection','cgmModifier','cgmNameRoot':
                 if ATTR.get(_short_module,a):
                     ATTR.copy_to(_short_module,a,mSettings.mNode,driven='target')
             #mSettings.doStore('cgmName','head')
@@ -2860,7 +2860,7 @@ def rig_shapes(self):
             mRootCrv.doSnapTo(ml_joints[0])
             CORERIG.shapeParent_in_place(mRoot.mNode,mRootCrv.mNode, False)
     
-            for a in 'cgmName','cgmDirection','cgmModifier':
+            for a in 'cgmName','cgmDirection','cgmModifier','cgmNameRoot':
                 if ATTR.get(_short_module,a):
                     ATTR.copy_to(_short_module,a,mRoot.mNode,driven='target')
             mRoot.doStore('cgmTypeModifier','root')
@@ -2881,7 +2881,7 @@ def rig_shapes(self):
 
                 mNeckIKRootShape.doSnapTo(ml_joints[0])
                 CORERIG.shapeParent_in_place(mNeckIKRoot.mNode,mNeckIKRootShape.mNode, False)
-                for a in 'cgmName','cgmDirection','cgmModifier':
+                for a in 'cgmName','cgmDirection','cgmModifier','cgmNameRoot':
                     if ATTR.get(_short_module,a):
                         ATTR.copy_to(_short_module,a,mNeckIKRoot.mNode,driven='target')
                 mNeckIKRoot.doStore('cgmTypeModifier','ikNeckRoot')
