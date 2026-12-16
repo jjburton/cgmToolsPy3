@@ -4507,7 +4507,7 @@ class ui(cgmUI.cgmGUI):
     MIN_BUTTON = True
     MAX_BUTTON = False
     FORCE_DEFAULT_SIZE = True  #always resets the size of the window when its re-created  
-    DEFAULT_SIZE = 600,400
+    DEFAULT_SIZE = 650,400
     __modes = 'space','orient','follow'
     _l_contextModes = ['self','below','root','scene']
     _l_contextStartModes = ['active','selected']
@@ -7873,7 +7873,7 @@ class ui(cgmUI.cgmGUI):
         
         _RightColumn = mUI.MelFormLayout(_MainForm)
         _RightUpperColumn = mUI.MelColumn(_RightColumn)
-        _RightScroll = mUI.MelScrollLayout(_RightColumn,useTemplate = 'cgmUITemplate',width=400)
+        _RightScroll = mUI.MelScrollLayout(_RightColumn,useTemplate = 'cgmUITemplate',width=450)
         
 
         #=============================================================================================
