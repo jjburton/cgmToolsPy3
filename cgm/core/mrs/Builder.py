@@ -5378,11 +5378,28 @@ class ui(cgmUI.cgmGUI):
                         c = cgmGEN.Callback(self.uiFunc_contextBlockCall,
                               'select',
                               **{'updateUI':0}))
-        mUI.MelMenuItemDiv(_menu)                
-        
-        
+        mUI.MelMenuItemDiv(_menu)
+
+        #Names: name modifier. Target = active block (or first selected row); limb-only like the right-click item
+        _mNameModTarget = self._blockCurrent
+        if not _mNameModTarget:
+            try:_mNameModTarget = self.uiScrollList_blocks.getSelectedObjs()[0]
+            except Exception:_mNameModTarget = None
+        _b_nameModLimb = bool(_mNameModTarget) and _mNameModTarget.blockType == 'limb'#only limb folds the name modifier so far
+        _b_nameModSet = _b_nameModLimb and _mNameModTarget.hasAttr('cgmNameModifier')
+        d_s['Names']['Name Modifier | Edit'] = {'ann':'Set / edit the name modifier (limb blocks only). Folds into the name base, e.g. arm -> arm_upper',
+                                                'en':_b_nameModLimb,
+                                                'call':cgmGEN.Callback(self.uiFunc_contextBlockCall,
+                                                                       'atUtils','nameModifier_uiPrompt',
+                                                                       **{'contextMode':'self'})}
+        d_s['Names']['Name Modifier | Remove'] = {'ann':'Remove the name modifier, no prompt (enabled when the block has one)',
+                                                  'en':_b_nameModSet,
+                                                  'call':cgmGEN.Callback(self.uiFunc_contextBlockCall,
+                                                                         'atUtils','nameModifier_set',
+                                                                         **{'contextMode':'self'})}
+
         l_keys = sorted(d_s)
-        
+
         l_check = ['Define','Form','Prerig','Skeleton','Rig','General','Mirror','Blockdat']
         l_check.reverse()
         for k in l_check:
@@ -5444,12 +5461,13 @@ class ui(cgmUI.cgmGUI):
                 mUI.MelMenuItem(_sub,
                                 label = l,
                                 ann = d2.get('ann',''),
+                                en = d2.get('en',True),
                                 c=d2.get('call'))
-                
+
             if s == 'Rig':
                 mUI.MelMenuItemDiv(_menu)
-                
-                
+
+
             if s == 'Blockdat':
                 for state in ['define','form','prerig','skeleton',]:
                     mUI.MelMenuItem(_sub,
@@ -6707,6 +6725,11 @@ class ui(cgmUI.cgmGUI):
                                 label = 'Name Modifier: {0}'.format(_nameModifier) if _nameModifier else 'Add Name Modifier...',
                                 ann = 'Folds into the name base (e.g. arm -> arm_upper) to tell same-named blocks apart. Current: {0}'.format(_nameModifier),
                                 c = uiCallback_withUpdate(self,_mBlock,_mBlock.atBlockUtils,'nameModifier_uiPrompt'))
+                if _nameModifier:#same remove path as the prompt's Remove button: nameModifier_set(value=None)
+                    mUI.MelMenuItem(_popUp,
+                                    label = 'Remove Name Modifier',
+                                    ann = 'Remove the name modifier ({0}) without prompting'.format(_nameModifier),
+                                    c = uiCallback_withUpdate(self,_mBlock,_mBlock.atBlockUtils,'nameModifier_set'))
 
             mUI.MelMenuItem(_popUp,
                             label ='Edit NameList',
