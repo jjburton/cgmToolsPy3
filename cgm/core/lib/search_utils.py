@@ -260,8 +260,17 @@ def get_tagInfo(node,tag):
             if upCheck == False:
                 return False
             else:
+                if tag == 'cgmNameModifier' and _is_rigBlock(upCheck[1]):
+                    # Block-level modifier is folded into cgmName; never inheritable (Feature_MRSNameModifier)
+                    return False
                 tagInfo =  upCheck[0]
                 return tagInfo
+    return False
+
+def _is_rigBlock(node):
+    """True if the str node is an MRS rigBlock (mClass attr contains 'cgmRigBlock')."""
+    if mc.attributeQuery('mClass', node=node, exists=True):
+        return 'cgmRigBlock' in str(ATTR.get(node, 'mClass') or '')
     return False
 
 def get_tagUp(node,tag):

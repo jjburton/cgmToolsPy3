@@ -3369,14 +3369,19 @@ def skeleton_build(self, forceNew = True):
     ml_joints = []
     d_rolls = {}
     
-    def nameJoint(mJnt,mHelper):
+    def nameJoint(mJnt,mHelper,mNameSource=None):
+        #mNameSource: helper whose (already folded) cgmName a roll takes; roll keeps its own cgmNameModifier
         d = mHelper.getNameDict()
+        if mNameSource:
+            d['cgmName'] = mNameSource.getMayaAttr('cgmName')
         d['cgmType'] = 'skinJoint'
         for t,v in list(d.items()):
             if v not in [False,None]:
                 mJnt.doStore(t,v)
         mJnt.doName()
-        
+        log.info("|nameJoint| helper cgmName: {0} | block cgmNameModifier: {1} | joint cgmNameModifier: {2} | name: {3}".format(
+            d.get('cgmName'), self.getMayaAttr('cgmNameModifier'), mJnt.getMayaAttr('cgmNameModifier'), mJnt.p_nameShort))
+
     for i,mJnt in enumerate(ml_handleJoints):
         log.info(cgmGEN.logString_sub(_str_func,"idx: {} | {}".format(i,ml_handleHelpers[i])))                        
         nameJoint(mJnt, ml_handleHelpers[i])
@@ -3393,7 +3398,7 @@ def skeleton_build(self, forceNew = True):
             
             for ii,mHelper in enumerate(ml_rollHelpers):
                 mRoll = mHelper.doCreateAt('joint')
-                nameJoint(mRoll,mHelper)
+                nameJoint(mRoll,mHelper,mNameSource=ml_handleHelpers[i])
                 
                 if  ii:
                     mRoll.p_parent = ml_rolls[-1]
