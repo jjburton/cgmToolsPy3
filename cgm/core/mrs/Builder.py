@@ -2507,6 +2507,8 @@ class ui_blockEditor(cgmUI.cgmGUI):
                 
                 if self.mUI_builder:
                     self.mUI_builder.uiScrollList_blocks.rebuild()
+                if uiFunc_nameRootRow_isCall(*args):
+                    uiFunc_nameRootRow_refreshDeferred(self)
 
             if _sel:
                 try:mc.select(_sel)
@@ -2939,6 +2941,10 @@ class ui_blockEditor(cgmUI.cgmGUI):
                                   ann='Change iter name')                
                 
                 _mRow.layout()
+
+                uiFunc_nameRootRow_build(self, _inside,
+                                         d_labelKws = {'ut':'cgmUIInstructionsTemplate'},
+                                         d_buttonKws = {'ut':'cgmUITemplate'})
                 
                 
                 _nameList = mBlock.datList_get('nameList')
@@ -6454,6 +6460,8 @@ class ui(cgmUI.cgmGUI):
                 
             if _updateUI:
                 self.uiScrollList_blocks.rebuild()
+                if uiFunc_nameRootRow_isCall(*args):
+                    uiFunc_nameRootRow_refreshDeferred(self)
                 
             if args[0] not in ['delete'] and _startMode != 0:
                 #ml_processed.extend(BLOCKGEN.get_rigBlock_heirarchy_context(mBlock,_contextMode,True,False))
@@ -8250,6 +8258,8 @@ class uiCallback_withUpdate(object):
             #log.debug("|{0}| resetting active block".format('uiCallback_withUpdate'))            
             #self._ui.uiFunc_block_setActive()
         self._ui.uiScrollList_blocks.rebuild()
+        if uiFunc_nameRootRow_isCall(*self._args):
+            uiFunc_nameRootRow_refreshDeferred(self._ui)
 
     
 class cgmScrollList(mUI.BaseMelWidget):
@@ -9024,6 +9034,105 @@ def buildFrame_blockEditor(self,parent):
     _inside = mUI.MelColumn(parent,useTemplate = 'cgmUITemplate')
     self.uiBlock_edit = _inside
     
+#Name root row: block edit sections. Shows where the loaded block's name root comes from (set here / inherited / none)
+#============================================================================================================
+def uiFunc_nameRootRow_build(self, parent, d_labelKws = None, d_buttonKws = None):
+    """
+    Build the Name Root row for the loaded block (self.mBlock) in a block edit 'name' section.
+    self = builder ui | parent = layout | d_labelKws / d_buttonKws = style kws matching the section's own widgets.
+    The row lives in self._uiCol_nameRoot so uiFunc_nameRootRow_refresh can redraw it in place after a name root action.
+    """
+    self._uiCol_nameRoot = mUI.MelColumnLayout(parent, useTemplate = 'cgmUISubTemplate')
+    self._d_nameRootRowKws = {'label':dict(d_labelKws or {}), 'button':dict(d_buttonKws or {})}
+    uiFunc_nameRootRow_refresh(self)
+
+def uiFunc_nameRootRow_call(self, *args, **kws):
+    """Route a block call through the builder's own uiFunc_blockCall (class method on the editor, module function on the main ui)."""
+    if hasattr(self,'uiFunc_blockCall'):
+        return self.uiFunc_blockCall(*args, **kws)
+    return uiFunc_blockCall(self, *args, **kws)
+
+def uiFunc_nameRootRow_commit(self, field):
+    """Enter pressed in the editable Name Root field (block sets its own root): nameRoot_set, same path as the menu."""
+    try:
+        mBlock = self.mBlock
+        _new = str(field.getValue() or '').strip()
+        if _new == str(mBlock.getMayaAttr('cgmNameRoot') or '').strip():
+            return False#no change: skip the rename pass
+        return uiFunc_nameRootRow_call(self, 'atUtils', 'nameRoot_set', **{'value':_new})
+    except Exception as err:
+        log.warning("|uiFunc_nameRootRow_commit| >> failed: {0}".format(err))
+        uiFunc_nameRootRow_refresh(self)#put the stored value back in the field
+
+def uiFunc_nameRootRow_isCall(*args):
+    """True when a block call (atUtils, '<func>') / (func,) is a name root action."""
+    return any(str(a).startswith('nameRoot_') for a in args[:2])
+
+def uiFunc_nameRootRow_refreshDeferred(self):
+    """Redraw the row after the current UI callback returns (a control must not delete itself mid-callback)."""
+    if getattr(self,'_uiCol_nameRoot',None):
+        mc.evalDeferred(cgmGEN.Callback(uiFunc_nameRootRow_refresh,self),lp=True)
+
+def uiFunc_nameRootRow_refresh(self):
+    """
+    (Re)draw the Name Root row for the loaded block. Three states:
+    set here = editable field (Enter commits via nameRoot_set) + Inherit / Clear | inherited = read-only resolved value,
+    source block named + Override | none = read-only empty field, labelled none + Set.
+    """
+    _str_func = 'uiFunc_nameRootRow_refresh'
+    try:
+        _col = getattr(self,'_uiCol_nameRoot',None)
+        mBlock = getattr(self,'mBlock',None)
+        if not _col or not mBlock or mBlock.mNode is None:
+            return False
+        if not mc.control(_col, q=True, exists=True):
+            return False
+        _d_kws = getattr(self,'_d_nameRootRowKws',None) or {}
+        _kws_label = _d_kws.get('label',{})
+        _kws_button = _d_kws.get('button',{})
+
+        _v, mSrc = BLOCKUTILS.nameRoot_resolve(mBlock)
+        _isSet = BLOCKUTILS.nameRoot_isSet(mBlock)
+        _short = mBlock.p_nameShort
+        _srcShort = mSrc.p_nameShort if mSrc else None
+        if _isSet:
+            _mode = 'set'
+        elif mSrc:
+            _mode = 'inherit'
+        else:
+            _mode = 'none'
+        log.info("[nameRoot row] block: {0} | mode: {1} | value: {2} | source: {3}".format(_short,_mode,_v,_srcShort))
+
+        _col.clear()
+        if _mode == 'set':
+            _status = "Name Root: {0} (set on this block)".format(_v) if _v else "Name Root: (none) (set on this block: stops inheritance)"
+        elif _mode == 'inherit':
+            _status = "Name Root: {0} (inherited from {1})".format(_v or '(none)',_srcShort)
+        else:
+            _status = "Name Root: (none) (no block above sets one)"
+        mUI.MelLabel(_col, l = _status, **_kws_label)
+
+        _hlayout = mUI.MelHSingleStretchLayout(_col, padding = 10)
+        mUI.MelLabel(_hlayout, l = "  Name Root ")
+        _hlayout.setStretchWidget(mUI.MelSeparator(_hlayout,))
+        _field = mUI.MelTextField(_hlayout, w = 120, text = _v, editable = (_mode == 'set'),
+                                  ann = 'Press Enter to set the name root and rename this block and the blocks below that inherit it' if _mode == 'set' else 'Read-only: use the button to set a name root on this block')
+        if _mode == 'set':
+            _field(e=True, ec = cgmGEN.Callback(uiFunc_nameRootRow_commit,self,_field))
+            mUI.MelButton(_hlayout, label = 'Inherit', ann = "Drop this block's own name root and inherit from the parent block",
+                          c = cgmGEN.Callback(uiFunc_nameRootRow_call,self,'atUtils','nameRoot_inherit'), **_kws_button)
+            mUI.MelButton(_hlayout, label = 'Clear', ann = 'No name root on this block and the blocks under it that inherit',
+                          c = cgmGEN.Callback(uiFunc_nameRootRow_call,self,'atUtils','nameRoot_clear'), **_kws_button)
+        else:
+            mUI.MelButton(_hlayout, label = 'Override' if _mode == 'inherit' else 'Set',
+                          ann = 'Set a name root on this block (prompt)',
+                          c = cgmGEN.Callback(uiFunc_nameRootRow_call,self,'atUtils','nameRoot_uiPrompt'), **_kws_button)
+        _hlayout.layout()
+        return True
+    except Exception as err:
+        log.warning("|{0}| >> Name root row failed: {1}".format(_str_func,err))
+        return False
+
 def uiFunc_updateBlock(self):
     _str_func = ' uiFunc_updateBlock'
     log.debug("|{0}| >> mBlock: {1}".format(_str_func,self.mBlock))
@@ -9211,6 +9320,10 @@ def uiFunc_updateBlock(self):
                               ann='Change iter name')                
             
             _mRow.layout()
+
+            uiFunc_nameRootRow_build(self, _inside,
+                                     d_labelKws = {'bgc':_clr_light},
+                                     d_buttonKws = {'bgc':_clr_button})
             
             
             _nameList = mBlock.datList_get('nameList')
@@ -9627,6 +9740,8 @@ def uiFunc_blockCall(self,*args,**kws):
             
             if UI:
                 UI.uiScrollList_blocks.rebuild()
+            if uiFunc_nameRootRow_isCall(*args):
+                uiFunc_nameRootRow_refreshDeferred(self)
 
         if _sel:
             try:mc.select(_sel)
