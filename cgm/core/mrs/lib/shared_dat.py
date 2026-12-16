@@ -118,7 +118,7 @@ def squash_stretch_ik_share_kwargs(d_squashStretch):
             if k not in _l_squashStretch_ik_share_exclude}
 
 
-d_uiAttrDict = {'name':['nameList','cgmName','nameIter'],
+d_uiAttrDict = {'name':['nameList','cgmName','cgmNameModifier','nameIter'],
                 'profile':['blockProfile','buildProfile'],
                 'basic':['attachPoint','attachIndex'],
                 'define':['basicShape','shapeDirection','jointRadius'],
@@ -160,6 +160,7 @@ d_uiAttrDict = {'name':['nameList','cgmName','nameIter'],
 
 #These are our default attrs to make library. To be called via modules
 _d_attrsTo_make = {'side':'none:left:right:center',
+                   'cgmNameModifier':'string',#on demand only (block_utils.nameModifier_set); not in d_defaultAttrs / l_attrsStandard
                    'position':'string',#'none:upper:lower:front:back:top:bottom',
                    'baseUp':'float3',
                    'baseAim':'float3',

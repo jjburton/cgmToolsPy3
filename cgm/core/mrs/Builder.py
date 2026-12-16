@@ -6700,7 +6700,14 @@ class ui(cgmUI.cgmGUI):
                             label ='Set Name',
                             ann = 'Specify the name for the current block. Current: {0}'.format(_mBlock.cgmName),
                             c = uiCallback_withUpdate(self,_mBlock,_mBlock.atBlockUtils,'set_nameTag'))
-            
+
+            if _mBlock.blockType == 'limb':#only limb folds the name modifier so far
+                _nameModifier = _mBlock.getMayaAttr('cgmNameModifier') if _mBlock.hasAttr('cgmNameModifier') else None
+                mUI.MelMenuItem(_popUp,
+                                label = 'Name Modifier: {0}'.format(_nameModifier) if _nameModifier else 'Add Name Modifier...',
+                                ann = 'Folds into the name base (e.g. arm -> arm_upper) to tell same-named blocks apart. Current: {0}'.format(_nameModifier),
+                                c = uiCallback_withUpdate(self,_mBlock,_mBlock.atBlockUtils,'nameModifier_uiPrompt'))
+
             mUI.MelMenuItem(_popUp,
                             label ='Edit NameList',
                             ann = 'Ui Prompt to edit nameList',

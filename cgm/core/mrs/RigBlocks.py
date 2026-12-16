@@ -4963,11 +4963,17 @@ class cgmRigModule(cgmMeta.cgmObject):
             mRigBlock = self.getMessageAsMeta('rigBlock')
             if mRigBlock:
                 if not _b_nameDict:
-                    _nameDict_block = mRigBlock.getNameDict(ignore='cgmType')
+                    #Block name modifier folds into cgmName (BLOCKUTILS.nameBase_fold); never copied as the module's own cgmNameModifier
+                    _nameDict_block = mRigBlock.getNameDict(ignore=['cgmType','cgmNameModifier'])
+                    _nameDict_block.pop('cgmNameModifier',None)
                     _nameDict.update(_nameDict_block)
-                    
+
                     if not _nameDict.get('cgmName'):
                         _nameDict['cgmName'] = kws.get('moduleType',mRigBlock.blockType)
+                    _rawName = _nameDict['cgmName']
+                    _nameDict['cgmName'] = BLOCKUTILS.nameBase_fold(mRigBlock,_rawName)
+                    if _nameDict['cgmName'] != _rawName:
+                        log.info("|{0}| >> module cgmName folded: {1}".format(_str_func,_nameDict['cgmName']))
 
                 _side = mRigBlock.atUtils('get_side')
         

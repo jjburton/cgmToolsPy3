@@ -1402,7 +1402,7 @@ def form(self):
         
         #mHandle.resetAttrs()
         
-        self.copyAttrTo('cgmName',mHandle.mNode,'cgmName',driven='target')
+        BLOCKUTILS.nameBase_setFromBlock(self,mHandle)#block cgmName (+modifier fold) onto handle
         mHandle.doStore('cgmType','blockHandle')
         mHandle.doStore('cgmNameModifier','form_{}'.format(n))
         
@@ -1448,7 +1448,7 @@ def form(self):
                                                       shapeDirection = 'y+',
                                                       setAttrs = {'ty':_size_width})
 
-    self.copyAttrTo('cgmName',mBaseOrientCurve.mNode,'cgmName',driven='target')
+    BLOCKUTILS.nameBase_setFromBlock(self,mBaseOrientCurve)#block cgmName (+modifier fold) onto handle
     mBaseOrientCurve.doName()
     
     mBaseOrientCurve.p_parent =  mFormNull
@@ -1487,7 +1487,7 @@ def form(self):
         #crv = CURVES.create_fromName('sphere2', _size_width, direction = 'y+',baseSize=1)
         #mHandle = cgmMeta.validateObjArg(crv, 'cgmObject', setClass=True)
         md_handles['lever'] = mHandle
-        self.copyAttrTo('cgmName',mHandle.mNode,'cgmName',driven='target')
+        BLOCKUTILS.nameBase_setFromBlock(self,mHandle)#block cgmName (+modifier fold) onto handle
         mHandle.doStore('cgmType','blockHandle')
         mHandle.doStore('cgmNameModifier',"form_lever".format(i+1))
         mHandle.doName()                
@@ -1562,7 +1562,7 @@ def form(self):
             #crv = CURVES.create_fromName('sphere2', _size_handle, direction = 'y+')
             mHandle = cgmMeta.validateObjArg(crv, 'cgmObject', setClass=True)
             
-            self.copyAttrTo('cgmName',mHandle.mNode,'cgmName',driven='target')
+            BLOCKUTILS.nameBase_setFromBlock(self,mHandle)#block cgmName (+modifier fold) onto handle
             mHandle.doStore('cgmType','blockHandle')
             mHandle.doStore('cgmNameModifier',"form_{0}".format(i+1))
             mHandle.doName()                
@@ -1952,7 +1952,7 @@ def form(self):
                 CORERIG.shapeParent_in_place(_short, _crv, False)
         
                 #self.copyAttrTo(_baseNameAttrs[1],mHandle.mNode,'cgmName',driven='target')
-                self.copyAttrTo('cgmName',mHandle.mNode,'cgmName',driven='target')
+                BLOCKUTILS.nameBase_setFromBlock(self,mHandle)#block cgmName (+modifier fold) onto handle
                 mHandle.doStore('cgmNameModifier','form_{0}_sub_{1}'.format(i,ii))
                 mHandle.doStore('cgmType','shapeHandle')
                 mHandle.doName()
@@ -2615,7 +2615,7 @@ def prerig(self):
         #Sub handles... ------------------------------------------------------------------------------------
         log.debug("|{0}| >> PreRig Handle creation...".format(_str_func))
         ml_aimGroups = []
-        _nameDict = self.getNameDict(ignore=['cgmName','cgmType'])
+        _nameDict = self.getNameDict(ignore=['cgmName','cgmType','cgmNameModifier'])
         #_nameDict['cgmType'] = 'blockHandle'
         mPivotHelper = ml_formHandles[-1].getMessageAsMeta('pivotHelper')
         
@@ -2676,7 +2676,8 @@ def prerig(self):
                 #mHandle.doStore('cgmIterator',i)
             #    mHandle.doStore('cgmName',"{0}_{1}".format(_l_baseNames[0],i))
             #else:
-            try:ATTR.copy_to(self.mNode,_baseNameAttrs[i],_short, 'cgmName', driven='target')
+            #no modifier: nameList_i drives cgmName (live connection); with modifier: connection broken, folded value stored
+            try:BLOCKUTILS.prerigHandle_nameBase_set(self,mHandle,i)
             except:mHandle.doStore('cgmName','NeedAnotherNameAttr')
             mHandle.doStore('cgmType','preHandle')
             for k,v in list(_nameDict.items()):
@@ -5698,7 +5699,7 @@ def rig_skeleton(self):
             log.debug("|{0}| >> Creating lever joint for rig setup...".format(_str_func))  
             #Lever...
             mLever = ml_fkJoints[0].doDuplicate(po=True)
-            mLever.cgmName = '{0}_lever'.format(mBlock.cgmName)
+            mLever.cgmName = '{0}_lever'.format(BLOCKUTILS.nameBase_fold(mBlock,mBlock.cgmName))#rig joint: keep block modifier in the name base
             mLever.p_parent = False
             mLever.doName()
             
@@ -11132,9 +11133,20 @@ def switchMode(self,mode = 'fkOn'):
         mToeControl = None
         mBallHingeControl = None
         
+        #Joint cgmName carries the block name modifier folded in (e.g. ball_upper)
+        #self is the module here; the modifier lives on the block (absent block = unmodified names, e.g. rig-only scene)
+        mBlock = self.getMessageAsMeta('rigBlock')
+        if mBlock:
+            _cgmName_ball = BLOCKUTILS.nameBase_fold(mBlock,'ball')
+            _cgmName_toe = BLOCKUTILS.nameBase_fold(mBlock,'toe')
+        else:
+            log.info("|{0}| >> No rigBlock linked on {1}. Matching ball/toe by 'ball'/'toe' or 'ball_*'/'toe_*' prefix".format(_str_func,self.p_nameShort))
+            _cgmName_ball = None
+            _cgmName_toe = None
+        log.debug("|{0}| >> ball/toe lookup cgmNames: {1} | {2}".format(_str_func,_cgmName_ball,_cgmName_toe))
         for mJnt in ml_ikJoints:
-            _cgmName = mJnt.getMayaAttr('cgmName') 
-            if _cgmName == 'ball':
+            _cgmName = mJnt.getMayaAttr('cgmName')
+            if (_cgmName == _cgmName_ball) if mBlock else (_cgmName == 'ball' or str(_cgmName).startswith('ball_')):
                 mBall = mJnt
                 log.debug("|{0}| >> mBall found: {1}".format(_str_func,mBall))
                 mBallBlend = mBall.getMessage('blendJoint',asMeta=1)[0]
@@ -11148,7 +11160,7 @@ def switchMode(self,mode = 'fkOn'):
                               'drivers':['ballLift','ballSide','ballTwist'],
                               'match':[v for v in mBallBlend.rotate]}
                             
-            elif _cgmName == 'toe':
+            elif (_cgmName == _cgmName_toe) if mBlock else (_cgmName == 'toe' or str(_cgmName).startswith('toe_')):
                 mToe = mJnt
                 log.debug("|{0}| >> mToe found: {1}".format(_str_func,mToe))
                 mToeBlend = mToe.getMessage('blendJoint',asMeta=1)[0]

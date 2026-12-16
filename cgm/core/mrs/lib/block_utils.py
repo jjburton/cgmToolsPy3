@@ -160,7 +160,8 @@ def get_uiString(self,showSide=True, skip = []):
         
         #l_name.append( ATTR.get(_short,'blockType').capitalize() )
         _cgmName = self.getMayaAttr('cgmName')
-        l_name.append('"{0}"'.format(_cgmName))
+        _cgmNameMod = nameModifier_get(self)
+        l_name.append('"{0}" {1}'.format(_cgmName,_cgmNameMod) if _cgmNameMod else '"{0}"'.format(_cgmName))
 
         #_l_report.append(STR.camelCase(' '.join(l_name)))
         _l_report.append(' - '.join(l_name))
@@ -527,6 +528,194 @@ def set_nameTag(self,nameTag = None):
         pprint.pprint(l_nameList)
     except Exception as err:cgmGEN.cgmExceptCB(Exception,err)
     
+_str_nameModifier_attr = 'cgmNameModifier'
+_re_nameModifier = re.compile(r'^[A-Za-z][A-Za-z0-9]*$')
+
+def nameModifier_get(self):
+    """
+    Block-level name modifier (e.g. 'upper') or '' when the block has none.
+    self = block meta. Absent attr == no modifier (names unchanged).
+    """
+    if not self.hasAttr(_str_nameModifier_attr):
+        return ''
+    return str(self.getMayaAttr(_str_nameModifier_attr) or '').strip()
+
+def nameBase_fold(self, name, modifier = None):
+    """
+    The ONLY place the block's name modifier is joined to a name base (cgmName value).
+    self = block meta. Returns '<name>_<modifier>' when the block has a non-empty
+    cgmNameModifier, else name unchanged. Never write the modifier to a node's own
+    cgmNameModifier slot; fold it here instead.
+    modifier = None reads the block; pass a str (incl. '') to fold with an explicit modifier (e.g. the previous one).
+    """
+    if not name:
+        return name
+    _mod = nameModifier_get(self) if modifier is None else modifier
+    if not _mod:
+        return name
+    return '{0}_{1}'.format(name, _mod)
+
+def nameBase_setFromBlock(self, mHandle):
+    """
+    Block cgmName -> handle cgmName (form handles, base orient curves). self = block meta | mHandle = handle meta.
+    No modifier: live connection block.cgmName >> handle.cgmName (legacy behaviour, so set_nameTag still propagates;
+    also restores it after a modifier is removed). With modifier: connection broken, folded value stored.
+    """
+    if nameModifier_get(self):
+        ATTR.break_connection(mHandle.mNode,'cgmName')
+        mHandle.doStore('cgmName',nameBase_fold(self,self.cgmName))
+    else:
+        self.copyAttrTo('cgmName',mHandle.mNode,'cgmName',driven='target')
+
+def prerigHandle_nameBase_set(self, mHandle, idx):
+    """
+    Single writer of a prerig handle's cgmName (name base) from the block's nameList_{idx}.
+    self = block meta | mHandle = prerig handle meta | idx = nameList index (same index as prerigHandles msgList).
+    No modifier: nameList_{idx} drives handle.cgmName (live connection, so nameList edits rename the handle; also restores it
+    after a modifier is removed). With modifier: connection broken, folded value stored (nameList stays raw; the fold is the
+    handle's own value, so nameList edits must be re-pushed via this helper; see prerigHandles_nameBase_sync).
+    Returns the handle's cgmName. Raises if nameList_{idx} does not exist.
+    """
+    _str_func = 'prerigHandle_nameBase_set'
+    _l_attrs = ATTR.datList_getAttrs(self.mNode,'nameList')
+    if idx >= len(_l_attrs):
+        raise IndexError("|{0}| >> No nameList attr for handle idx {1} | nameList attrs: {2}".format(_str_func,idx,len(_l_attrs)))
+    _modifier = nameModifier_get(self)
+    if _modifier:
+        ATTR.break_connection(mHandle.mNode,'cgmName')
+        mHandle.doStore('cgmName',nameBase_fold(self,ATTR.get(self.mNode,_l_attrs[idx]),modifier=_modifier))
+    else:
+        ATTR.copy_to(self.mNode,_l_attrs[idx],mHandle.mNode,'cgmName',driven='target')
+    _res = mHandle.getMayaAttr('cgmName')
+    log.info("|{0}| >> |prerig| >> handle {1} cgmName: {2}".format(_str_func,idx,_res))
+    return _res
+
+def prerigHandles_nameBase_sync(self, rename = True, onlyIfModifier = False):
+    """
+    Re-apply prerigHandle_nameBase_set to every prerig handle that has a nameList slot. Call after nameList or modifier changes.
+    self = block meta. Handles without a nameList slot (extra pivot helpers) are skipped.
+    onlyIfModifier = skip when the block has no modifier (live nameList connections already carry edits).
+    """
+    if onlyIfModifier and not nameModifier_get(self):
+        return
+    _nAttrs = len(ATTR.datList_getAttrs(self.mNode,'nameList') or [])
+    for i,mHandle in enumerate(self.msgList_get('prerigHandles') or []):
+        if i >= _nAttrs:
+            break
+        prerigHandle_nameBase_set(self,mHandle,i)
+        if rename:
+            mHandle.doName()
+
+def nameModifier_set(self, value = None):
+    """
+    Set / remove the block-level name modifier, then re-sync module name tags and rename.
+    self = block meta | value = camelCase letters/digits, or empty/None to remove.
+    Returns True on success, False if rejected.
+    """
+    try:
+        _short = self.p_nameShort
+        _str_func = 'nameModifier_set'
+        log.debug(cgmGEN.logString_start(_str_func))
+
+        _old = nameModifier_get(self)
+        _new = '' if value is None else str(value).strip()
+
+        if _new and not _re_nameModifier.match(_new):
+            log.error("|{0}| >> Invalid modifier: '{1}'. Use letters/digits only, starting with a letter. No change | block: {2}".format(
+                _str_func,_new,_short))
+            return False
+
+        def _apply(newMod, prevMod):
+            if newMod:
+                if not self.hasAttr(_str_nameModifier_attr):
+                    self.addAttr(_str_nameModifier_attr, attrType = 'string', keyable = False, hidden = False)#visible so ud/blockDat/ui lists keep it
+                ATTR.set(self.mNode,_str_nameModifier_attr,newMod)
+            elif self.hasAttr(_str_nameModifier_attr):
+                ATTR.delete(self.mNode,_str_nameModifier_attr)
+
+            #Prerig handles: re-apply their name base (restores the nameList connection on Remove, folded value otherwise)
+            prerigHandles_nameBase_sync(self)
+
+            #Form handles: re-apply only if cgmName still equals the previous fold of the block name (exact match only;
+            #custom handle names are left alone). nameBase_setFromBlock reconnects on Remove / stores the fold otherwise.
+            _oldName = nameBase_fold(self,self.cgmName,modifier=prevMod)
+            _newName = nameBase_fold(self,self.cgmName,modifier=newMod)
+            if _oldName and _oldName != _newName:
+                for mHandle in self.msgList_get('formHandles') or []:
+                    if mHandle.getMayaAttr('cgmName') != _oldName:
+                        continue
+                    nameBase_setFromBlock(self,mHandle)
+                    mHandle.doName()
+                    log.info("|{0}| >> handle {1} -> {2}".format(_str_func,_oldName,_newName))
+
+            #Re-sync module tags (checkAttrs folds cgmName), then rename block + children
+            if self.getMessage('moduleTarget'):
+                module_verify(self)
+            self.doName()
+
+        try:
+            _apply(_new,_old)
+        except Exception as err:
+            #Half-renamed guard: put the old modifier back and re-run the same sync so names stay consistent, then surface the error
+            log.error("|{0}| >> Failed applying '{1}' ({2}). Rolling back to '{3}' | block: {4}".format(_str_func,_new,err,_old,_short))
+            try:_apply(_old,_new)
+            except Exception as err2:
+                log.error("|{0}| >> Rollback failed ({1}). Re-run name modifier set/remove or re-prerig | block: {2}".format(_str_func,err2,_short))
+            raise
+
+        _modCgmName = None
+        if self.getMessage('moduleTarget'):
+            _modCgmName = self.moduleTarget.getMayaAttr('cgmName')
+        log.info("|{0}| >> block: {1} | old: {2} | new: {3} | module cgmName: {4} | block name: {5}".format(
+            _str_func,_short,_old,_new,_modCgmName,self.p_nameShort))
+
+        _stateIdx = getState(self, False)
+        if _stateIdx >= BLOCKSHARE._l_blockStates.index('skeleton'):
+            log.warning("|{0}| >> Block state is skeleton or later. Built joints, controls, "
+                        "{{partName}}_vis / show_* / snapPoint_* attrs and MRSDat names change on the next rebuild; "
+                        "blockDat saved before this change will not match handles by name. | block: {1}".format(
+                            _str_func,self.p_nameShort))
+        return True
+    except Exception as err:cgmGEN.cgmExceptCB(Exception,err)
+
+def nameModifier_uiPrompt(self):
+    """
+    Prompt for the block name modifier. Set / Remove / Cancel. Remove only when the attr exists.
+    Pattern: set_nameTag, nameList_uiPrompt.
+    """
+    try:
+        _short = self.p_nameShort
+        _str_func = 'nameModifier_uiPrompt'
+        log.debug(cgmGEN.logString_start(_str_func))
+
+        _current = nameModifier_get(self)
+        _msg = 'Block: {0} | Current: {1}\nFolds into the name base, e.g. arm -> arm_upper.\nLetters/digits only, starting with a letter.'.format(
+            _short,_current or '(none)')
+        if getState(self, False) >= BLOCKSHARE._l_blockStates.index('skeleton'):
+            _msg += '\nBlock is built past prerig: joints/controls rename on the next rebuild.'
+
+        _buttons = ['Set']
+        if self.hasAttr(_str_nameModifier_attr):
+            _buttons.append('Remove')
+        _buttons.append('Cancel')
+
+        result = mc.promptDialog(title = 'Set name modifier...',
+                                 message = _msg,
+                                 button = _buttons,
+                                 text = _current,
+                                 defaultButton = 'Set',
+                                 cancelButton = 'Cancel',
+                                 dismissString = 'Cancel')
+        if result == 'Set':
+            _v = mc.promptDialog(query=True, text=True)
+            log.debug("|{0}| >> from prompt: {1}".format(_str_func,_v))
+            return nameModifier_set(self,_v)
+        elif result == 'Remove':
+            return nameModifier_set(self,None)
+        log.warning("|{0}| >> Change cancelled | {1}".format(_str_func,_short))
+        return False
+    except Exception as err:cgmGEN.cgmExceptCB(Exception,err)
+
 def set_nameIter(self,nameTag = None):
     try:
         _short = self.p_nameShort
@@ -3013,17 +3202,17 @@ def skeleton_getNameDicts(self, combined = False, count = None, iterName= None, 
         log.debug("|{0}| >>  iterName: {1}".format(_str_func,iterName))        
         _nameDict['cgmName'] = iterName
     elif self.getMayaAttr('nameIter'):
-        _nameDict['cgmName'] = self.nameIter
+        _nameDict['cgmName'] = nameBase_fold(self,self.nameIter)
     elif self.getMayaAttr('cgmName'):
-        _nameDict['cgmName'] = self.cgmName
+        _nameDict['cgmName'] = nameBase_fold(self,self.cgmName)
     else:
-        _nameDict['cgmName'] = self.blockType
-        
+        _nameDict['cgmName'] = nameBase_fold(self,self.blockType)
+
     if cgmType:
         _nameDict['cgmType'] = cgmType
     else:
         _nameDict['cgmType'] = 'skinJoint'
-    
+
     
     for a,v in list(kws.items()):
         _nameDict[a] = v
@@ -3040,7 +3229,7 @@ def skeleton_getNameDicts(self, combined = False, count = None, iterName= None, 
         if i == 0:
             if _l_baseNames[0]:
                 log.debug("|{0}| >>  First and name attr...interupting default name".format(_str_func))                            
-                _nameDictTemp['cgmName'] = _l_baseNames[0]
+                _nameDictTemp['cgmName'] = nameBase_fold(self,_l_baseNames[0])
                 #_nameDict['cgmName'] = _l_baseNames[0]#...interupt the default name...
                 _cnt = 0
                 _specialName = True
@@ -3048,7 +3237,7 @@ def skeleton_getNameDicts(self, combined = False, count = None, iterName= None, 
             log.debug("|{0}| >>  last...".format(_str_func))            
             if _l_baseNames[-1]:
                 log.debug("|{0}| >>  found: {1}".format(_str_func,_l_baseNames[-1]))                            
-                _nameDictTemp['cgmName'] = _l_baseNames[-1]
+                _nameDictTemp['cgmName'] = nameBase_fold(self,_l_baseNames[-1])
                 _specialName = True
                 _cnt = 0
         
@@ -4327,12 +4516,19 @@ def blockMirror_settings(blockSource, blockMirror = None,
                 _l_done.append(k)"""
         
                 
-        _mask = ['side','version','blockState','baseAim','baseAimY','cgmDirection','castVector']
+        _mask = ['side','version','blockState','baseAim','baseAimY','cgmDirection','castVector',
+                 'cgmNameModifier']#name modifier is side-agnostic; synced via nameModifier_set below (no Pos/Neg swap)
+
+        _srcNameMod = nameModifier_get(mSource)
+        if _srcNameMod != nameModifier_get(mTarget):
+            log.debug("|{0}| >> name modifier sync: {1}".format(_str_func,_srcNameMod))
+            nameModifier_set(mTarget,_srcNameMod or None)
+
         for a,v in list(_ud.items()):
             if a in _mask or a in _l_done:
                 continue
             _type = ATTR.get_type(_short,a)
-            
+
             if VALID.stringArg(v):
                 #log.debug("string...")
                 if a == 'castVector':
@@ -4420,6 +4616,10 @@ def blockMirror_settings2():
             raise ValueError("|{0}| >> No ud data found".format(_str_func))
         
         for a,v in list(_ud.items()):
+            if a == 'cgmNameModifier':#block name modifier: route through the setter so module tags + names resync
+                if (v or '') != nameModifier_get(self):
+                    nameModifier_set(self,v or None)
+                continue
             _current = ATTR.get(_short,a)
             if _current != v:
                 try:
@@ -5218,6 +5418,10 @@ def blockDat_load(self, blockDat = None,
             raise ValueError("|{0}| >> No ud data found".format(_str_func))
         
         for a,v in list(_ud.items()):
+            if a == 'cgmNameModifier':#block name modifier: route through the setter so module tags + names resync
+                if (v or '') != nameModifier_get(self):
+                    nameModifier_set(self,v or None)
+                continue
             _current = ATTR.get(_short,a)
             if _current != v:
                 try:
@@ -5414,6 +5618,10 @@ def blockDat_load_prefactor(self, blockDat = None,
             raise ValueError("|{0}| >> No ud data found".format(_str_func))
         
         for a,v in list(_ud.items()):
+            if a == 'cgmNameModifier':#block name modifier: route through the setter so module tags + names resync
+                if (v or '') != nameModifier_get(self):
+                    nameModifier_set(self,v or None)
+                continue
             _current = ATTR.get(_short,a)
             if _current != v:
                 try:
@@ -6909,7 +7117,7 @@ def get_stateChannelBoxAttrs(self,mode = None,report=False):
             elif _type in ['string','enum']:
                 if '_' in a and not a.endswith('dict'):
                     l_attrs.append(a)
-                elif a.startswith('name'):
+                elif a.startswith('name') or a == 'cgmNameModifier':
                     l_attrs.append(a)
                     
             if _type in ['float3','message']:
@@ -7031,7 +7239,7 @@ def uiQuery_getStateAttrs(self,mode = None,report=True):
             elif _type in ['string']:
                 if '_' in a and not a.endswith('dict'):
                     l_attrs.append(a)
-                elif a.startswith('name'):
+                elif a.startswith('name') or a == 'cgmNameModifier':
                     l_attrs.append(a)
             if _type in ['float3']:
                 l_attrs.remove(a)
@@ -7391,7 +7599,7 @@ def form_segment(self,aShapers = 'numShapers',aSubShapers = 'numSubShapers',
     
         mHandle.resetAttrs()
     
-        self.copyAttrTo('cgmName',mHandle.mNode,'cgmName',driven='target')
+        nameBase_setFromBlock(self,mHandle)#block cgmName (+modifier fold) onto handle
         mHandle.doStore('cgmType','formHandle')
         mHandle.doStore('cgmNameModifier',n)
     
@@ -7439,7 +7647,7 @@ def form_segment(self,aShapers = 'numShapers',aSubShapers = 'numSubShapers',
                                                       shapeDirection = 'y+',
                                                       setAttrs = {'ty':_size_width})
 
-    self.copyAttrTo('cgmName',mBaseOrientCurve.mNode,'cgmName',driven='target')
+    nameBase_setFromBlock(self,mBaseOrientCurve)#block cgmName (+modifier fold) onto handle
     mBaseOrientCurve.doName()
 
     mBaseOrientCurve.p_parent =  mFormNull
@@ -7492,7 +7700,7 @@ def form_segment(self,aShapers = 'numShapers',aSubShapers = 'numSubShapers',
             crv = CURVES.create_fromName('sphere2', [_size_handle,_size_handle,.2* _size_handle], direction = 'y+',baseSize=1)
             mHandle = cgmMeta.validateObjArg(crv, 'cgmObject', setClass=True)
 
-            self.copyAttrTo('cgmName',mHandle.mNode,'cgmName',driven='target')
+            nameBase_setFromBlock(self,mHandle)#block cgmName (+modifier fold) onto handle
             mHandle.doStore('cgmType','formHandle')
             mHandle.doStore('cgmNameModifier',"form_{0}".format(i+1))
             mHandle.doName()                
@@ -7892,7 +8100,7 @@ def form_segment(self,aShapers = 'numShapers',aSubShapers = 'numSubShapers',
                 CORERIG.shapeParent_in_place(_short, _crv, False)
 
                 #self.copyAttrTo(_baseNameAttrs[1],mHandle.mNode,'cgmName',driven='target')
-                self.copyAttrTo('cgmName',mHandle.mNode,'cgmName',driven='target')
+                nameBase_setFromBlock(self,mHandle)#block cgmName (+modifier fold) onto handle
                 mHandle.doStore('cgmNameModifier','form_{0}_sub_{1}'.format(i,ii))
                 mHandle.doStore('cgmType','shapeHandle')
                 mHandle.doName()
@@ -8670,10 +8878,18 @@ def module_verify(self,moduleType = None, moduleLink = 'moduleTarget',**kws):
         _moduleType = moduleType or self.blockType
         
         def checkAttrs(mModule):
-            _nameDict = self.getNameDict(ignore='cgmType')
-    
+            #Block modifier folds into the module cgmName; never copied as the module's own cgmNameModifier
+            _nameDict = self.getNameDict(ignore=['cgmType','cgmNameModifier'])
+            _nameDict.pop('cgmNameModifier',None)
+
             if not _nameDict.get('cgmName'):
                 _nameDict['cgmName'] = kws.get('moduleType',self.blockType)
+            _rawName = _nameDict['cgmName']
+            _nameDict['cgmName'] = nameBase_fold(self,_rawName)
+            if _nameDict['cgmName'] != _rawName:
+                log.info("|checkAttrs| >> module cgmName folded: {0}".format(_nameDict["cgmName"]))
+            if mModule.hasAttr('cgmNameModifier'):#stale from before the fold design
+                ATTR.delete(mModule.mNode,'cgmNameModifier')
             _side = self.atUtils('get_side')
     
             if _side != 'center':
@@ -8972,12 +9188,14 @@ def nameList_uiPrompt(self, nameList = 'nameList'):
             l_new = _v.split(',')
             len_new = len(l_new)
             self.datList_connect('nameList',l_new)
+            prerigHandles_nameBase_sync(self,onlyIfModifier=True)#modifier folds break the live handle connection
             log.info(cgmGEN.logString_msg(_str_func,'Setting to: {0}'.format(l_new)))
             
             return True
         elif result == 'Use Profile':
             log.warning(cgmGEN.logString_msg(_str_func,"Using Profile"))
             self.datList_connect('nameList',l_profileList)
+            prerigHandles_nameBase_sync(self,onlyIfModifier=True)
             return True
         elif result == 'Iter Entry':
             _v =  mc.promptDialog(query=True, text=True)
@@ -8985,12 +9203,14 @@ def nameList_uiPrompt(self, nameList = 'nameList'):
             _name = l_new[0]
             _l = ["{0}_{1}".format(_name,i) for i in range(len_needed)]
             self.datList_connect('nameList',_l)
+            prerigHandles_nameBase_sync(self,onlyIfModifier=True)
             log.info(cgmGEN.logString_msg(_str_func,'Setting to: {0}'.format(_l)))            
             return
         elif result == 'Iter cgmName':
             _name = _cgmName
             _l = ["{0}_{1}".format(_name,i) for i in range(len_needed)]
             self.datList_connect('nameList',_l)
+            prerigHandles_nameBase_sync(self,onlyIfModifier=True)
             log.info(cgmGEN.logString_msg(_str_func,'Setting to: {0}'.format(_l)))            
             return        
         else:
