@@ -9043,7 +9043,7 @@ def uiFunc_nameRootRow_build(self, parent, d_labelKws = None, d_buttonKws = None
     self = builder ui | parent = layout | d_labelKws / d_buttonKws = style kws matching the section's own widgets.
     The row lives in self._uiCol_nameRoot so uiFunc_nameRootRow_refresh can redraw it in place after a name root action.
     """
-    self._uiCol_nameRoot = mUI.MelColumnLayout(parent, useTemplate = 'cgmUISubTemplate')
+    self._uiCol_nameRoot = mUI.MelColumnLayout(parent)#no template of its own: inherits the section's, like the sibling rows
     self._d_nameRootRowKws = {'label':dict(d_labelKws or {}), 'button':dict(d_buttonKws or {})}
     uiFunc_nameRootRow_refresh(self)
 
@@ -9116,11 +9116,13 @@ def uiFunc_nameRootRow_refresh(self):
             _label = 'Name Root: none'
             _tip = 'No block above sets a name root. Use Set to add one on this block'
 
-        _hlayout = mUI.MelHSingleStretchLayout(_col, padding = 10)
+        #Same layout as the NameList row: side spacer | label | stretch | buttons | side spacer. The field is the stretch widget (no separator)
+        _hlayout = mUI.MelHSingleStretchLayout(_col)
+        mUI.MelSpacer(_hlayout,w=_sidePadding)
         mUI.MelLabel(_hlayout, l = _label, ann = _tip, **_kws_label)
-        _hlayout.setStretchWidget(mUI.MelSeparator(_hlayout,))
-        _field = mUI.MelTextField(_hlayout, w = 120, text = _v, editable = (_mode == 'set'),
+        _field = mUI.MelTextField(_hlayout, text = _v, editable = (_mode == 'set'),
                                   ann = _tip + ('. Press Enter to rename this block and the blocks below that inherit it' if _mode == 'set' else ''))
+        _hlayout.setStretchWidget(_field)
         if _mode == 'set':
             _field(e=True, ec = cgmGEN.Callback(uiFunc_nameRootRow_commit,self,_field))
             mUI.MelButton(_hlayout, label = 'Inherit', ann = "Drop this block's own name root and inherit from the parent block",
@@ -9131,6 +9133,7 @@ def uiFunc_nameRootRow_refresh(self):
             mUI.MelButton(_hlayout, label = 'Override' if _mode == 'inherit' else 'Set',
                           ann = 'Override the inherited name root on this block (prompt)' if _mode == 'inherit' else 'Set a name root on this block (prompt)',
                           c = cgmGEN.Callback(uiFunc_nameRootRow_call,self,'atUtils','nameRoot_uiPrompt'), **_kws_button)
+        mUI.MelSpacer(_hlayout,w=_sidePadding)
         _hlayout.layout()
         return True
     except Exception as err:
