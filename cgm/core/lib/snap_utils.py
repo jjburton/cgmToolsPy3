@@ -182,9 +182,10 @@ def orient_closest_world(obj=None, worldAxis='z'):
     """
     Aim obj so the local axis closest to worldAxis points along that world axis.
 
-    worldAxis 'z' matches BUILDERUTILS.control_convertToWorldIK: scene up, up axis y+.
-    'x' uses that same scene-up aim. 'y' uses a world-Z up vector so the aim is not
-    parallel to scene up. If that local aim axis is also Z, local up is x+.
+    worldAxis 'z' matches BUILDERUTILS.control_convertToWorldIK. 'x' uses the same
+    scene-up reference. 'y' uses world Z as the up reference so it is not parallel
+    to the aim. The up axis is the local axis other than the aim axis closest to
+    that reference, keeping its sign, so the object is not rolled 180 deg.
     """
     _str_func = 'orient_closest_world'
     # transform_utils imports this module at load; import here to avoid that cycle.
@@ -222,14 +223,33 @@ def orient_closest_world(obj=None, worldAxis='z'):
     if highest < 0:
         closest = '{0}-'.format(closest)
 
-    log.info("|{0}| >> {1} | world {2} | aim {3}".format(
-        _str_func, NAMES.get_short(_obj), _axis, closest))
+    # Up axis: the local axis (not the aim axis) closest to the up reference, signed.
+    # A fixed up axis (the old y+ default) is degenerate when the aim axis is y and
+    # rolls the object 180 deg when that local axis points away from the up reference.
+    _upRef = MATH.Vector3.forward() if _axis == 'y' else MATH.Vector3.up()
+    _upDots = {}
+    for _name, _local in (('y', MATH.Vector3.up()),
+                          ('z', MATH.Vector3.forward()),
+                          ('x', MATH.Vector3.right())):
+        if _name == closest[0]:
+            continue
+        _upDots[_name] = TRANS.transformDirection(_obj, _local).dot(_upRef)
+    _l_upOrder = [_n for _n in ('y', 'z', 'x') if _n in _upDots]
+    _upAxis = _l_upOrder[0]
+    for _n in _l_upOrder[1:]:
+        if abs(_upDots[_n]) > abs(_upDots[_upAxis]):
+            _upAxis = _n
+    _upAxis = '{0}{1}'.format(_upAxis, '-' if _upDots[_upAxis] < 0 else '+')
+
+    log.info("|{0}| >> {1} | world {2} | aim {3} | up {4} | aimDots {5} | upDots {6}".format(
+        _str_func, NAMES.get_short(_obj), _axis, closest, _upAxis,
+        {k: round(v, 3) for k, v in _dots.items()},
+        {k: round(v, 3) for k, v in _upDots.items()}))
 
     pos_aim = DIST.get_pos_by_vec_dist(POS.get(_obj), _aimVec, 10.0)
     if _axis == 'y':
-        _upAxis = 'x+' if closest[0] == 'z' else 'z+'
         return aim_atPoint(_obj, pos_aim, closest, _upAxis, mode='vector', vectorUp=[0, 0, 1])
-    return aim_atPoint(_obj, pos_aim, closest, mode='world', vectorUp=[0, 1, 0])
+    return aim_atPoint(_obj, pos_aim, closest, _upAxis, mode='world', vectorUp=[0, 1, 0])
 
 def aim_atPoint(obj = None, position = [0,0,0], aimAxis = "z+", upAxis = "y+", mode = 'local',vectorUp = None,ignoreAimAttrs = True):
     """
