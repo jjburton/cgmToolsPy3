@@ -834,10 +834,13 @@ class Test_capture(unittest.TestCase):
         self.assertFalse(driver)
 
 
-def _info(short, long_=None, cgmName='', cgmType='', cgmDirection=''):
-    return {'shortName': short, 'longName': long_ or '|{}'.format(short),
-            'cgmName': cgmName, 'cgmType': cgmType, 'cgmDirection': cgmDirection,
-            'metaData': {}}
+def _info(short, long_=None, cgmName='', cgmType='', cgmDirection='', cgmNameRoot=None):
+    d = {'shortName': short, 'longName': long_ or '|{}'.format(short),
+         'cgmName': cgmName, 'cgmType': cgmType, 'cgmDirection': cgmDirection,
+         'metaData': {}}
+    if cgmNameRoot is not None:  # old (v1/v2) clip infos have no cgmNameRoot key at all
+        d['cgmNameRoot'] = cgmNameRoot
+    return d
 
 
 def _rule_pairs(l_src, l_dest):
@@ -955,6 +958,78 @@ class Test_autoMapping(unittest.TestCase):
         txt = ANIMCLIPDAT._mapping_summary('Auto', 3, 3, ['name', 'sideSwap', 'order'])
         self.assertEqual(txt, 'Auto | 3 matched: 1 name, 1 sideSwap, 0 identity, '
                               '1 order-fallback | 0 missed')
+
+    # --- name root (cgmNameRoot, e.g. Paul_L_arm_fk_anim) ---
+    def test_nameRoot_old_clip_pairs_rooted_dest_by_strip(self):
+        src = [_info('L_arm_fk_anim'), _info('R_arm_fk_anim')]  # old clip: no cgmNameRoot key
+        dest = [_info('Paul_R_arm_fk_anim', cgmNameRoot='Paul'),
+                _info('Paul_L_arm_fk_anim', cgmNameRoot='Paul')]
+        got = _rule_pairs(src, dest)
+        self.assertEqual(got[0], ('|Paul_L_arm_fk_anim', 'nameRootStrip'))
+        self.assertEqual(got[1], ('|Paul_R_arm_fk_anim', 'nameRootStrip'))
+
+    def test_nameRoot_same_root_wins_among_characters(self):
+        src = [_info('Paul_L_arm_fk_anim', cgmNameRoot='Paul')]
+        dest = [_info('Bob_L_arm_fk_anim', cgmNameRoot='Bob'),
+                _info('Paul_L_arm_fk_anim', cgmNameRoot='Paul')]
+        self.assertEqual(_rule_pairs(src, dest), {0: ('|Paul_L_arm_fk_anim', 'name')})
+
+    def test_nameRoot_identityRoot_disambiguates_renamed_control(self):
+        src = [_info('Paul_L_a_anim', cgmName='sign', cgmType='anim', cgmDirection='left',
+                     cgmNameRoot='Paul')]
+        dest = [_info('Bob_L_b_anim', cgmName='sign', cgmType='anim', cgmDirection='left',
+                      cgmNameRoot='Bob'),
+                _info('Paul_L_b_anim', cgmName='sign', cgmType='anim', cgmDirection='left',
+                      cgmNameRoot='Paul')]
+        self.assertEqual(_rule_pairs(src, dest), {0: ('|Paul_L_b_anim', 'identityRoot')})
+
+    def test_nameRoot_cross_character_pairs_by_strip(self):
+        src = [_info('Paul_L_arm_fk_anim', cgmNameRoot='Paul'),
+               _info('Paul_R_arm_fk_anim', cgmNameRoot='Paul')]
+        dest = [_info('Bob_L_arm_fk_anim', cgmNameRoot='Bob'),
+                _info('Bob_R_arm_fk_anim', cgmNameRoot='Bob')]
+        got = _rule_pairs(src, dest)
+        self.assertEqual(got[0], ('|Bob_L_arm_fk_anim', 'nameRootStrip'))
+        self.assertEqual(got[1], ('|Bob_R_arm_fk_anim', 'nameRootStrip'))
+
+    def test_nameRoot_mirror_left_to_right(self):
+        src = [_info('Paul_L_arm_fk_anim', cgmNameRoot='Paul')]
+        dest = [_info('Paul_R_arm_fk_anim', cgmNameRoot='Paul')]
+        self.assertEqual(_rule_pairs(src, dest), {0: ('|Paul_R_arm_fk_anim', 'sideSwap')})
+        # old clip (no root) mirrored onto a rooted rig
+        src = [_info('L_arm_fk_anim')]
+        self.assertEqual(_rule_pairs(src, dest), {0: ('|Paul_R_arm_fk_anim', 'sideSwapRootStrip')})
+
+    def test_nameRoot_strip_swap_keeps_sideSwap_guard(self):
+        # R_a hits by exact name, so the renamed R_c must not be swapped onto the stripped L_c
+        src = [_info('R_a_anim'), _info('R_c_anim')]
+        dest = [_info('Paul_L_c_anim', cgmNameRoot='Paul'), _info('R_a_anim'),
+                _info('R_x_anim')]
+        got = _rule_pairs(src, dest)
+        self.assertEqual(got[0], ('|R_a_anim', 'name'))
+        self.assertNotEqual(got.get(1, (None,))[0], '|Paul_L_c_anim')
+
+    def test_nameRoot_identity_keys(self):
+        info = _info('Paul_L_a_anim', cgmName='a', cgmType='anim', cgmDirection='left',
+                     cgmNameRoot='Paul')
+        self.assertEqual(ANIMCLIPDAT._identity_keys(info), ('a', 'anim', 'left'))
+        self.assertEqual(ANIMCLIPDAT._identity_keys(info, withRoot=True),
+                         ('Paul', 'a', 'anim', 'left'))
+        info.pop('cgmNameRoot')
+        self.assertEqual(ANIMCLIPDAT._identity_keys(info, withRoot=True), '')
+        self.assertEqual(ANIMCLIPDAT._identity_keys(info), ('a', 'anim', 'left'))
+
+    def test_nameRoot_none_anywhere_uses_only_legacy_rules(self):
+        src = [_info('R_a_anim'), _info('foo_anim'), _info('bar_anim')]
+        dest = [_info('L_a_anim'), _info('baz_anim'), _info('qux_anim')]
+        got = _rule_pairs(src, dest)
+        self.assertEqual(got, {0: ('|L_a_anim', 'sideSwap'), 1: ('|baz_anim', 'order'),
+                               2: ('|qux_anim', 'order')})
+        self.assertTrue(set(r for _d, r in got.values()) <= set(ANIMCLIPDAT._l_autoRules))
+        # explicit empty roots behave the same as missing keys
+        src = [_info(s['shortName'], cgmNameRoot='') for s in src]
+        dest = [_info(d['shortName'], cgmNameRoot='') for d in dest]
+        self.assertEqual(_rule_pairs(src, dest), got)
 
     def test_scene_auto_preview_reports_rules(self):
         mc.file(new=True, f=True)

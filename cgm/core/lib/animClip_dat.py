@@ -34,6 +34,7 @@ import cgm.core.lib.string_utils as CORESTRINGS
 import cgm.core.lib.search_utils as SEARCH
 import cgm.core.lib.attribute_utils as ATTR
 import cgm.core.lib.name_utils as NAMES
+import cgm.core.lib.nameTools as NAMETOOLS
 import cgm.core.lib.math_utils as MATH
 import cgm.core.lib.animClip_curve as ANIMCLIPCURVE
 import Red9.core.Red9_CoreUtils as r9Core
@@ -45,7 +46,7 @@ __version__ = cgmGEN.__RELEASESTRING
 log_msg = cgmGEN.logString_msg
 log_start = cgmGEN.logString_start
 
-_CLIP_VERSION = 2  # 2: clip 'animLayers' + channel 'layers' (v1 clips load and paste unchanged)
+_CLIP_VERSION = 3  # 2: clip 'animLayers' + channel 'layers' | 3: per-object cgmNameRoot (v1/v2 clips load unchanged; nothing gates on version)
 
 
 def _clip_log(msg):
@@ -352,6 +353,11 @@ def _object_identity(node):
                     cgmDirection = str(v)
         except Exception:
             pass
+    nameRoot = ''  # MRS name root: own cgmNameRoot tag or inherited up the DAG; '' = none (and old clips lack the key)
+    try:
+        nameRoot = str(NAMETOOLS.nameRoot_ofNodeStr(src) or '')
+    except Exception:
+        nameRoot = ''
     rotateOrder = None
     if ATTR.has_attr(src, 'rotateOrder'):
         try:
@@ -371,6 +377,7 @@ def _object_identity(node):
         'cgmName': cgmName,
         'cgmType': cgmType,
         'cgmDirection': cgmDirection,
+        'cgmNameRoot': nameRoot,
         'uuid': uuid,
         'rotateOrder': rotateOrder,
         'metaData': metaData,
@@ -629,6 +636,7 @@ def _match_pose_destinations(objects, mapping, dest_pool, clip_ns=''):
 
 
 _l_autoRules = ('name', 'sideSwap', 'identity', 'order')
+_l_autoRulesRoot = ('identityRoot', 'nameRootStrip', 'sideSwapRootStrip')  # only run when a name root exists on either side
 
 
 def _short_key(name):
@@ -658,18 +666,30 @@ def _swap_side_long(longName):
     return '|'.join(_swap_side_name(tok) for tok in str(longName).split('|'))
 
 
-def _identity_keys(info, swapDirection=False):
+def _identity_keys(info, swapDirection=False, withRoot=False):
     """Hashable (cgmName, cgmType, cgmDirection) key, or '' when the object has no cgmName.
-    swapDirection flips left/right so a source side can pair with the opposite dest side."""
+    swapDirection flips left/right so a source side can pair with the opposite dest side.
+    withRoot returns (cgmNameRoot, cgmName, cgmType, cgmDirection) and '' when the object has no name root,
+    so a withRoot pass only acts when BOTH sides are rooted (and share the root)."""
     cgmName = info.get('cgmName') or ''
     if not cgmName:
+        return ''
+    nameRoot = info.get('cgmNameRoot') or ''
+    if withRoot and not nameRoot:
         return ''
     cgmDirection = info.get('cgmDirection') or ''
     if swapDirection:
         cgmDirection = CORESHARE.d_sideTokenSwap.get(cgmDirection, '')
         if not cgmDirection:
             return ''
+    if withRoot:
+        return (nameRoot, cgmName, info.get('cgmType') or '', cgmDirection)
     return (cgmName, info.get('cgmType') or '', cgmDirection)
+
+
+def _rootStrip_key(info):
+    """Short name (ns/path stripped) without its own leading '<cgmNameRoot>_'. Each side strips its OWN root."""
+    return NAMETOOLS.nameRoot_strip(_short_key(info.get('shortName')), info.get('cgmNameRoot') or '')
 
 
 def _meta_key(info):
@@ -720,6 +740,31 @@ def _pair_by_key(l_srcKeys, l_destKeys, l_srcLongs, l_destLongs, d_pairs, rule,
                 d_pairs[i] = (j, 'order')
 
 
+def _nameRoot_set_text(infos):
+    """Sorted name roots among identity dicts, comma joined; 'none' when no info has one (log text)."""
+    roots = sorted(set((o.get('cgmNameRoot') or '') for o in infos) - set(['']))
+    return ', '.join(roots) if roots else 'none'
+
+
+def _nameRoot_logPairs(d_pairs, l_srcInfos, l_destInfos):
+    """Name root summary of a finished pairing: a warning per (srcRoot, destRoot) when both are set and differ
+    (clip from one character pasted onto another), one info when the clip side has none and the dest is rooted."""
+    d_cross = {}
+    d_clipNone = {}
+    for i, (j, _rule) in d_pairs.items():
+        srcRoot = l_srcInfos[i].get('cgmNameRoot') or ''
+        destRoot = l_destInfos[j].get('cgmNameRoot') or ''
+        if srcRoot and destRoot and srcRoot != destRoot:
+            d_cross[(srcRoot, destRoot)] = d_cross.get((srcRoot, destRoot), 0) + 1
+        elif destRoot and not srcRoot:
+            d_clipNone[destRoot] = d_clipNone.get(destRoot, 0) + 1
+    for (srcRoot, destRoot), n in sorted(d_cross.items()):
+        log.warning(log_msg('_auto_pair', 'nameRoot cross: {} -> {} ({} pairs)'.format(srcRoot, destRoot, n)))
+    for destRoot, n in sorted(d_clipNone.items()):
+        log.info(log_msg('_auto_pair', 'nameRoot: clip has none, dest {} ({} pairs, old clip or unrooted rig)'.format(
+            destRoot, n)))
+
+
 def _auto_pair(l_srcInfos, l_destInfos):
     """Auto mapping core (pure data, no Maya). Infos are _object_identity-shaped dicts.
     Returns {srcIdx: (destIdx, rule)} with each dest used once. Rules, most trusted first:
@@ -728,8 +773,20 @@ def _auto_pair(l_srcInfos, l_destInfos):
     then duplicate-name groups by order, then selection order for all leftovers when counts match.
     Both 'order' passes are flagged so order-only pairing never hides behind 'matched'.
     Swaps (sideSwap, direction-swapped identity) are skipped for a side token that already has
-    exact-name hits in the dest set: that side was renamed, not mirrored (logged)."""
+    exact-name hits in the dest set: that side was renamed, not mirrored (logged).
+    Name root (cgmNameRoot, e.g. Paul_L_arm_fk_anim) adds passes only when a root exists on either side:
+    identityRoot (identity incl. the shared root, then direction swapped) after metaData, then nameRootStrip /
+    sideSwapRootStrip (each side's own root stripped from its name) after those, before the root-blind identity
+    passes. Order: name, sideSwap, metaData, identityRoot, identityRoot swapped, nameRootStrip, sideSwapRootStrip,
+    identity, identity swapped, name order, sideSwap order, selection order. With no roots anywhere the root
+    passes are skipped, so pairs are exactly the pre-root result."""
     d_pairs = {}
+    anyRoot = any((o.get('cgmNameRoot') or '') for o in list(l_srcInfos) + list(l_destInfos))
+    _passLog = log.info if anyRoot else log.debug
+
+    def _passDone(label, nBefore):
+        _passLog(log_msg('_auto_pair', 'pass {}: {} pairs'.format(label, len(d_pairs) - nBefore)))
+
     srcShort = [_short_key(o.get('shortName')) for o in l_srcInfos]
     srcLong = [str(o.get('longName') or '') for o in l_srcInfos]
     destShort = [_short_key(o.get('shortName')) for o in l_destInfos]
@@ -737,7 +794,9 @@ def _auto_pair(l_srcInfos, l_destInfos):
     srcSwapShort = [_swap_side_name(s) if _swap_side_name(s) != s else '' for s in srcShort]
     srcSwapLong = [_swap_side_long(s) for s in srcLong]
 
+    n0 = len(d_pairs)
     _pair_by_key(srcShort, destShort, srcLong, destLong, d_pairs, 'name')
+    _passDone('name', n0)
 
     # sideSwap guard: a side that already has exact-name hits in the dest set is not being swapped
     # wholesale, so an unpaired source on that side was renamed, not mirrored. Don't cross sides.
@@ -756,25 +815,67 @@ def _auto_pair(l_srcInfos, l_destInfos):
                                                len(l_names), side, ', '.join(l_names[:3]),
                                                sum(1 for i in d_pairs if side in l_srcSides[i]))))
         srcSwapShort = ['' if i in blocked else s for i, s in enumerate(srcSwapShort)]
+    n0 = len(d_pairs)
     _pair_by_key(srcSwapShort, destShort, srcSwapLong, destLong, d_pairs, 'sideSwap')
+    _passDone('sideSwap', n0)
+    n0 = len(d_pairs)
     _pair_by_key([_meta_key(o) for o in l_srcInfos], [_meta_key(o) for o in l_destInfos],
                  srcLong, destLong, d_pairs, 'identity')
+    _passDone('metaData', n0)
+
+    if anyRoot:
+        # Name root passes. Identity incl. the root: only acts when both sides are rooted with the same root.
+        l_destIdRoot = [_identity_keys(o, withRoot=True) for o in l_destInfos]
+        n0 = len(d_pairs)
+        _pair_by_key([_identity_keys(o, withRoot=True) for o in l_srcInfos], l_destIdRoot,
+                     srcLong, destLong, d_pairs, 'identityRoot')
+        _passDone('identityRoot', n0)
+        n0 = len(d_pairs)
+        _pair_by_key([('' if i in blocked else _identity_keys(o, swapDirection=True, withRoot=True))
+                      for i, o in enumerate(l_srcInfos)], l_destIdRoot,
+                     srcSwapLong, destLong, d_pairs, 'identityRoot')
+        _passDone('identityRoot swapDirection', n0)
+        # Each side strips its own root (old clip: none | rig: Paul_), so Paul_L_arm pairs L_arm and Bob_L_arm
+        srcStrip = [_rootStrip_key(o) for o in l_srcInfos]
+        destStrip = [_rootStrip_key(o) for o in l_destInfos]
+        srcStripSwap = [_swap_side_name(s) if _swap_side_name(s) != s else '' for s in srcStrip]
+        # same sideSwap guard as the unstripped pass: a blocked side is not swapped
+        srcStripSwap = ['' if i in blocked else s for i, s in enumerate(srcStripSwap)]
+        n0 = len(d_pairs)
+        _pair_by_key(srcStrip, destStrip, srcLong, destLong, d_pairs, 'nameRootStrip')
+        _passDone('nameRootStrip', n0)
+        n0 = len(d_pairs)
+        _pair_by_key(srcStripSwap, destStrip, srcSwapLong, destLong, d_pairs, 'sideSwapRootStrip')
+        _passDone('sideSwapRootStrip', n0)
+
     l_destId = [_identity_keys(o) for o in l_destInfos]
+    n0 = len(d_pairs)
     _pair_by_key([_identity_keys(o) for o in l_srcInfos], l_destId,
                  srcLong, destLong, d_pairs, 'identity')
+    _passDone('identity', n0)
+    n0 = len(d_pairs)
     _pair_by_key([('' if i in blocked else _identity_keys(o, swapDirection=True))
                   for i, o in enumerate(l_srcInfos)], l_destId,
                  srcSwapLong, destLong, d_pairs, 'identity')
+    _passDone('identity swapDirection', n0)
+    n0 = len(d_pairs)
     _pair_by_key(srcShort, destShort, srcLong, destLong, d_pairs, 'name', allowGroupOrder=True)
+    _passDone('name allowGroupOrder', n0)
+    n0 = len(d_pairs)
     _pair_by_key(srcSwapShort, destShort, srcSwapLong, destLong, d_pairs, 'sideSwap',
                  allowGroupOrder=True)
+    _passDone('sideSwap allowGroupOrder', n0)
 
+    nOrderBefore = len(d_pairs)
     l_srcLeft = [i for i in range(len(l_srcInfos)) if i not in d_pairs]
     taken = set(v[0] for v in d_pairs.values())
     l_destLeft = [j for j in range(len(l_destInfos)) if j not in taken]
     if l_srcLeft and len(l_srcLeft) == len(l_destLeft):
         for i, j in zip(l_srcLeft, l_destLeft):
             d_pairs[i] = (j, 'order')
+    _passDone('order', nOrderBefore)
+    if anyRoot:
+        _nameRoot_logPairs(d_pairs, l_srcInfos, l_destInfos)
     return d_pairs
 
 
@@ -841,9 +942,11 @@ def _mapping_summary(mapping, nHit, nTotal, rules):
     """Auto splits matched by rule so order-only pairing can't hide behind 'N/N matched'."""
     nMiss = nTotal - nHit
     if mapping == 'Auto':
+        # name root rules are listed only when they paired something, so unrooted summaries read as before
+        l_show = (list(_l_autoRules[:-1]) + [r for r in _l_autoRulesRoot if r in rules] + [_l_autoRules[-1]])
         counts = ', '.join('{} {}'.format(
             sum(1 for r in rules if r == rule), 'order-fallback' if rule == 'order' else rule)
-            for rule in _l_autoRules)
+            for rule in l_show)
         return 'Auto | {} matched: {} | {} missed'.format(nHit, counts, nMiss)
     return '{} | {}/{} matched | {} missed'.format(mapping, nHit, nTotal, nMiss)
 
@@ -969,6 +1072,7 @@ class AnimClip(CGMDAT.data):
             'cgmName': '',
             'cgmType': '',
             'cgmDirection': '',
+            'cgmNameRoot': '',
             'uuid': '',
             'rotateOrder': None,
             'metaData': {},
@@ -1137,6 +1241,7 @@ class AnimClip(CGMDAT.data):
             _progress_end(_pb)
         clip['animLayers'] = ANIMCLIPCURVE.anim_layer_dat(l_capturedLayers)
         clip['objects'] = objects
+        log.info(log_msg(_str_func, 'nameRoot: {}'.format(_nameRoot_set_text(objects))))
         self.dat = clip
 
         extra = ''
@@ -1181,6 +1286,9 @@ class AnimClip(CGMDAT.data):
         timeOffset = float(atFrame) if clip.get('relative') else 0.0
         dests, destRules = _match_destinations_ruled(objects, mapping, clip.get('namespace') or '',
                                                      dests=dests)
+        log.info(log_msg(_str_func, 'clip nameRoot: {} | dest nameRoot: {}'.format(
+            _nameRoot_set_text(objects), _nameRoot_set_text(
+                [{'cgmNameRoot': NAMETOOLS.nameRoot_ofNodeStr(d)} for d in dests if d and mc.objExists(d)]))))
         log.info(_clip_log('paste map | {}'.format(_mapping_summary(
             mapping or 'Name', sum(1 for d in dests if d), len(objects), destRules))))
         for obj, dest, rule in zip(objects, dests, destRules):
@@ -1896,6 +2004,7 @@ class ui(CGMDAT.ui):
                              h=16, align='center')
                 self._ui_kv_row(_col, 'cgmName', obj.get('cgmName'))
                 self._ui_kv_row(_col, 'cgmType', obj.get('cgmType'))
+                self._ui_kv_row(_col, 'cgmNameRoot', obj.get('cgmNameRoot'))
             else:
                 for ch in channels:
                     attr = ch.get('attr') or ch.get('plug') or '--'

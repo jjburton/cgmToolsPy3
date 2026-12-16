@@ -1672,36 +1672,8 @@ class ui(cgmUI.cgmGUI):
             #poseNode.prioritySnapOnly = mc.checkBox(self.cgmUIcbSnapPriorityOnly, q=True, v=True)
             #poseNode.matchMethod = self.matchMethod
             
-            d = configobj.ConfigObj(path)['poseData']
-            nodes=[]
-            l_start = []
-            for k in list(d.keys()):
-                k_dat = d[k]
-                _longName = k_dat['longName']
-                _longmatch = _longName.split(':')[-1]
-                _longmatch = NAMES.clean(_longmatch)
-                l_start.append(k)
-                buff_ref = mc.ls("*:{0}".format(_longmatch))
-                buf_reg = mc.ls("*{0}".format(_longmatch))
-                if buff_ref and len(buff_ref) == 1:
-                    log.debug("Ref ls match for for {0}".format(_longmatch))
-                    nodes.append(buff_ref[0])
-                    continue
-                if buf_reg and len(buf_reg) == 1:
-                    log.debug("Reg ls match for for {0}".format(_longmatch))
-                    nodes.append(buf_reg[0])
-                    continue
-                elif mc.objExists(_longmatch):
-                    log.debug("Exists: {0}".format(_longmatch))
-                    nodes.append(_longmatch)
-                    continue
-                elif mc.objExists(_longName):
-                    log.debug("Exists: {0}".format(_longName))
-                    nodes.append(_longName)
-                    continue
-                
-                log.debug("No match for for {0}".format(_longName))
-            
+            nodes = POSEMANAGER.poseNodes_fromFile(path)#shared with PoseManager; exact steps first, then name root stripped
+
         if select:
             mc.select(nodes)
         #pprint.pprint(l_start)

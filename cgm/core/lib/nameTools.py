@@ -324,3 +324,18 @@ def get_objNameDict(obj,ignore=[False]):
     except Exception as err:
         raise cgmGEN.cgmExceptCB(Exception,err,msg=vars())
 returnObjectGeneratedNameDict = get_objNameDict
+
+#>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
+# Name root (MRS optional leading character token, tag cgmNameRoot, e.g. Paul_L_arm_fk_anim)
+#>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
+_str_nameRoot_tag = 'cgmNameRoot'
+
+def nameRoot_ofNodeStr(node):
+    """Name root a node carries: its own cgmNameRoot tag, else inherited up the DAG (SEARCH.get_tagInfo). '' when none. node = str."""
+    return SEARCH.get_tagInfo(node,_str_nameRoot_tag) or ''
+
+def nameRoot_strip(name, value):
+    """Strip a leading '<value>_' from a name. name = str | value = name root str. Unchanged when no match."""
+    if value and name and name.startswith(value + '_'):
+        return name[len(value) + 1:]
+    return name

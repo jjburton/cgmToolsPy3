@@ -849,13 +849,11 @@ def nameRoot_validate(value):
 
 def nameRoot_ofNode(mObj):
     """Name root a node carries: its own cgmNameRoot tag, else inherited up the DAG (get_tagInfo). '' when none. mObj = meta."""
-    return SEARCH.get_tagInfo(mObj.mNode,_str_nameRoot_attr) or ''
+    return NAMETOOLS.nameRoot_ofNodeStr(mObj.mNode)
 
 def nameRoot_strip(name, value):
-    """Strip a leading '<value>_' from a name. name = str | value = name root str. Unchanged when no match."""
-    if value and name and name.startswith(value + '_'):
-        return name[len(value) + 1:]
-    return name
+    """Strip a leading '<value>_' from a name (body lives in lib nameTools; this delegate keeps existing callers)."""
+    return NAMETOOLS.nameRoot_strip(name, value)
 
 def nameRoot_set(self, value = None, mode = 'set', sync = True, mirror = True):
     """

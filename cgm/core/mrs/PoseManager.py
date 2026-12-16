@@ -38,6 +38,7 @@ import Red9.startup.setup as r9Setup
 LANGUAGE_MAP = r9Setup.LANGUAGE_MAP
 
 import cgm.core.lib.name_utils as NAMES
+import cgm.core.lib.nameTools as NAMETOOLS
 import cgm.core.classes.GuiFactory as cgmUI
 import cgm.core.cgm_Meta as cgmMeta
 from cgm.core import cgm_General as cgmGEN
@@ -53,6 +54,70 @@ _selfUI = None
 _pathTest = "D:\Dropbox\MK1"
 
 
+def poseNode_matchNameRootStripped(savedShort):
+    """Dag node whose name minus its OWN name root equals the saved short name (pose saved before a root was set:
+    saved 'L_arm_fk_anim' -> scene 'Paul_L_arm_fk_anim'). Candidates are '*_<saved>' (also namespaced); only a single
+    hit counts (several characters in the scene = ambiguous, no guess). savedShort = str, ns/path stripped. Returns str or ''."""
+    l_cand = set(mc.ls('*_{0}'.format(savedShort), type='transform', long=True) or [])
+    l_cand |= set(mc.ls('*:*_{0}'.format(savedShort), type='transform', long=True) or [])
+    l_hits = []
+    for cand in sorted(l_cand):
+        candShort = cand.split('|')[-1].split(':')[-1]
+        if NAMETOOLS.nameRoot_strip(candShort, NAMETOOLS.nameRoot_ofNodeStr(cand)) == savedShort and candShort != savedShort:
+            l_hits.append(cand)
+    return l_hits[0] if len(l_hits) == 1 else ''
+
+
+def poseNodes_fromFile(path):
+    """Scene nodes for the entries of a saved pose file (configobj ['poseData'], each entry's longName). Steps per
+    entry, first hit wins: namespaced ls, plain ls, short name exists, long name exists (unchanged order), then the
+    name root stripped match (poseNode_matchNameRootStripped). Shared by PoseManager and Animate get_poseNodes."""
+    _str_func = 'get_poseNodes'
+    d = configobj.ConfigObj(path)['poseData']
+    nodes = []
+    nExact = 0
+    nStripped = 0
+    nMissing = 0
+    for k in list(d.keys()):
+        k_dat = d[k]
+        _longName = k_dat['longName']
+        _longmatch = _longName.split(':')[-1]
+        _longmatch = NAMES.clean(_longmatch)
+        buff_ref = mc.ls("*:{0}".format(_longmatch))
+        buf_reg = mc.ls("*{0}".format(_longmatch))
+        if buff_ref and len(buff_ref) == 1:
+            log.debug("Ref ls match for for {0}".format(_longmatch))
+            nodes.append(buff_ref[0])
+            nExact += 1
+            continue
+        if buf_reg and len(buf_reg) == 1:
+            log.debug("Reg ls match for for {0}".format(_longmatch))
+            nodes.append(buf_reg[0])
+            nExact += 1
+            continue
+        elif mc.objExists(_longmatch):
+            log.debug("Exists: {0}".format(_longmatch))
+            nodes.append(_longmatch)
+            nExact += 1
+            continue
+        elif mc.objExists(_longName):
+            log.debug("Exists: {0}".format(_longName))
+            nodes.append(_longName)
+            nExact += 1
+            continue
+
+        _stripped = poseNode_matchNameRootStripped(_longmatch.split('|')[-1])
+        if _stripped:
+            log.debug("Name root stripped match for {0} >> {1}".format(_longmatch, _stripped))
+            nodes.append(_stripped)
+            nStripped += 1
+            continue
+        nMissing += 1
+        log.debug("No match for for {0}".format(_longName))
+    log.info("|{0}| >> exact: {1} | nameRoot stripped: {2} | missing: {3}".format(_str_func, nExact, nStripped, nMissing))
+    return nodes
+
+
 def uiMenuItem_matchMode(self,parent):
     try:self.var_mrsContext_poseMatchMethod
     except:self.var_mrsContext_poseMatchMethod = cgmMeta.cgmOptionVar('cgmVar_poseMatchMethod', defaultValue = 'base')
@@ -62,14 +127,17 @@ def uiMenuItem_matchMode(self,parent):
     uiRC = mc.radioMenuItemCollection()
     _v = self.var_mrsContext_poseMatchMethod.value
     
-    for i,item in enumerate(['base','metaData','stripPrefix','index','mirrorIndex','mirrorIndex_ID']):
+    for i,item in enumerate(['base','metaData','stripPrefix','commonPrefix','index','mirrorIndex','mirrorIndex_ID']):
         if item == _v:
             _rb = True
         else:_rb = False
+        _kws = {}
+        if item == 'commonPrefix':
+            _kws['ann'] = 'Use for poses saved before a name root was set (strips the one prefix shared by the scene nodes, e.g. Paul_)'
         mc.menuItem(p=uiPoseMatchMode,collection = uiRC,
                     label=item,
                     c = cgmGEN.Callback(self.var_mrsContext_poseMatchMethod.setValue,item),
-                    rb = _rb)
+                    rb = _rb, **_kws)
         
 def uiMenu_globalContext(self,parent,header=True):
     #>>>Context set -------------------------------------------------------------------------------    
@@ -1197,36 +1265,8 @@ class manager(mUI.MelColumn):
             #poseNode.prioritySnapOnly = mc.checkBox(self.cgmUIcbSnapPriorityOnly, q=True, v=True)
             #poseNode.matchMethod = self.matchMethod
             
-            d = configobj.ConfigObj(path)['poseData']
-            nodes=[]
-            l_start = []
-            for k in list(d.keys()):
-                k_dat = d[k]
-                _longName = k_dat['longName']
-                _longmatch = _longName.split(':')[-1]
-                _longmatch = NAMES.clean(_longmatch)
-                l_start.append(k)
-                buff_ref = mc.ls("*:{0}".format(_longmatch))
-                buf_reg = mc.ls("*{0}".format(_longmatch))
-                if buff_ref and len(buff_ref) == 1:
-                    log.debug("Ref ls match for for {0}".format(_longmatch))
-                    nodes.append(buff_ref[0])
-                    continue
-                if buf_reg and len(buf_reg) == 1:
-                    log.debug("Reg ls match for for {0}".format(_longmatch))
-                    nodes.append(buf_reg[0])
-                    continue
-                elif mc.objExists(_longmatch):
-                    log.debug("Exists: {0}".format(_longmatch))
-                    nodes.append(_longmatch)
-                    continue
-                elif mc.objExists(_longName):
-                    log.debug("Exists: {0}".format(_longName))
-                    nodes.append(_longName)
-                    continue
-                
-                log.debug("No match for for {0}".format(_longName))
-            
+            nodes = poseNodes_fromFile(path)#shared with Animate; exact steps first, then name root stripped
+
         if select:
             mc.select(nodes)
         #pprint.pprint(l_start)
