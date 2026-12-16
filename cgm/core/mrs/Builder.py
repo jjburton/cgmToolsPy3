@@ -9105,19 +9105,22 @@ def uiFunc_nameRootRow_refresh(self):
         log.info("[nameRoot row] block: {0} | mode: {1} | value: {2} | source: {3}".format(_short,_mode,_v,_srcShort))
 
         _col.clear()
+        #Visible text stays short (the long text widened the Builder's right side); detail lives in the tooltips
         if _mode == 'set':
-            _status = "Name Root: {0} (set on this block)".format(_v) if _v else "Name Root: (none) (set on this block: stops inheritance)"
+            _label = 'Name Root: set'
+            _tip = "Name root '{0}' is set on this block{1}".format(_v,'' if _v else ' (empty: stops inheritance)')
         elif _mode == 'inherit':
-            _status = "Name Root: {0} (inherited from {1})".format(_v or '(none)',_srcShort)
+            _label = 'Name Root: inherited'
+            _tip = "Name root '{0}' inherited from block {1}. Read-only here: use Override to set one on this block".format(_v or '(none)',_srcShort)
         else:
-            _status = "Name Root: (none) (no block above sets one)"
-        mUI.MelLabel(_col, l = _status, **_kws_label)
+            _label = 'Name Root: none'
+            _tip = 'No block above sets a name root. Use Set to add one on this block'
 
         _hlayout = mUI.MelHSingleStretchLayout(_col, padding = 10)
-        mUI.MelLabel(_hlayout, l = "  Name Root ")
+        mUI.MelLabel(_hlayout, l = _label, ann = _tip, **_kws_label)
         _hlayout.setStretchWidget(mUI.MelSeparator(_hlayout,))
         _field = mUI.MelTextField(_hlayout, w = 120, text = _v, editable = (_mode == 'set'),
-                                  ann = 'Press Enter to set the name root and rename this block and the blocks below that inherit it' if _mode == 'set' else 'Read-only: use the button to set a name root on this block')
+                                  ann = _tip + ('. Press Enter to rename this block and the blocks below that inherit it' if _mode == 'set' else ''))
         if _mode == 'set':
             _field(e=True, ec = cgmGEN.Callback(uiFunc_nameRootRow_commit,self,_field))
             mUI.MelButton(_hlayout, label = 'Inherit', ann = "Drop this block's own name root and inherit from the parent block",
@@ -9126,7 +9129,7 @@ def uiFunc_nameRootRow_refresh(self):
                           c = cgmGEN.Callback(uiFunc_nameRootRow_call,self,'atUtils','nameRoot_clear'), **_kws_button)
         else:
             mUI.MelButton(_hlayout, label = 'Override' if _mode == 'inherit' else 'Set',
-                          ann = 'Set a name root on this block (prompt)',
+                          ann = 'Override the inherited name root on this block (prompt)' if _mode == 'inherit' else 'Set a name root on this block (prompt)',
                           c = cgmGEN.Callback(uiFunc_nameRootRow_call,self,'atUtils','nameRoot_uiPrompt'), **_kws_button)
         _hlayout.layout()
         return True
