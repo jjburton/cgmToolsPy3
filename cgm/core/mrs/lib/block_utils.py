@@ -78,6 +78,7 @@ from cgm.core.classes import GuiFactory as CGMUI
 from cgm.core.cgmPy import dict_utils as CGMDICT
 import cgm.core.classes.GuiFactory as cgmUI
 import cgm.core.mrs.lib.blockShapes_utils as BLOCKSHAPES
+import cgm.core.lib.shared_data as SHARED
 
 mUI = cgmUI.mUI
 #=============================================================================================================
@@ -712,6 +713,255 @@ def nameModifier_uiPrompt(self):
             return nameModifier_set(self,_v)
         elif result == 'Remove':
             return nameModifier_set(self,None)
+        log.warning("|{0}| >> Change cancelled | {1}".format(_str_func,_short))
+        return False
+    except Exception as err:cgmGEN.cgmExceptCB(Exception,err)
+
+#=============================================================================================================
+#>> Name root (cgmNameRoot): front-of-name token, inherited down the block hierarchy. Design: Features/Feature_MRSNameRoot.md
+#   nameRootMode 'set' blocks author the value ('' = stop inheritance); 'inherit' blocks (default, attr absent) cache the resolved value.
+#=============================================================================================================
+_str_nameRoot_attr = 'cgmNameRoot'
+_str_nameRootMode_attr = 'nameRootMode'
+_re_nameRoot = re.compile(r'^[A-Za-z][A-Za-z0-9]*$')
+
+def nameRoot_isSet(self):
+    """
+    True when this block authors a name root (nameRootMode attr exists and is 'set'). self = block meta.
+    """
+    if not self.hasAttr(_str_nameRootMode_attr):
+        return False
+    return self.getEnumValueString(_str_nameRootMode_attr) == 'set'
+
+def nameRoot_resolve(self):
+    """
+    Resolve a block's name root. self = block meta. Returns (value, mSource) | ('', None) when nothing sets one.
+    Walks self then getBlockParents() (nearest first); the first block that SETS a root wins (rule B: nearest
+    ancestor that sets, NOT p_blockRoot). A set block with '' stops inheritance (returns ('', thatBlock)).
+    """
+    for mCheck in [self] + (self.getBlockParents() or []):
+        if nameRoot_isSet(mCheck):
+            return (str(mCheck.getMayaAttr(_str_nameRoot_attr) or '').strip(), mCheck)
+    return ('', None)
+
+def nameRoot_get(self):
+    """Resolved name root string for a block ('' when none). self = block meta."""
+    return nameRoot_resolve(self)[0]
+
+def nameRoot_getPuppetValue(self):
+    """Resolved name root of the top block (normally master) = the puppet's value. self = block meta."""
+    return nameRoot_get(self.p_blockRoot or self)
+
+def nameRoot_partNamePrefix(self):
+    """
+    Prefix for a block's partName: the block's resolved root when it differs from the puppet's value, else ''
+    (the puppet value is carried by the master/puppet nodes, so it is not repeated in the partName). self = block meta.
+    """
+    _v = nameRoot_get(self)
+    if _v and _v != nameRoot_getPuppetValue(self):
+        return _v
+    return ''
+
+def nameRoot_tagPartNode(self, mObj):
+    """
+    Call right after storing a partName as mObj's cgmName. self = block meta | mObj = node named from the partName.
+    partName already holds a differing root -> nothing; otherwise tag the node with the puppet value so it carries it
+    (objectSets / layers do not inherit through the DAG).
+    """
+    if nameRoot_partNamePrefix(self):
+        return False
+    _v = nameRoot_getPuppetValue(self)
+    if _v:
+        mObj.doStore(_str_nameRoot_attr, _v)
+        return True
+    return False
+
+def nameRoot_cacheWrite(self):
+    """
+    Resolve and write the cached cgmNameRoot on an inherit block (attr added only when the value is non-empty;
+    blanked when empty and the attr exists). Never touches a set block's authored value. self = block meta.
+    Returns the resolved value.
+    """
+    _v = nameRoot_get(self)
+    if nameRoot_isSet(self):
+        return _v
+    if _v:
+        if not self.hasAttr(_str_nameRoot_attr):
+            self.addAttr(_str_nameRoot_attr, attrType = 'string', keyable = False, hidden = False)
+        if (self.getMayaAttr(_str_nameRoot_attr) or '') != _v:
+            ATTR.set(self.mNode,_str_nameRoot_attr,_v)
+    elif self.hasAttr(_str_nameRoot_attr) and self.getMayaAttr(_str_nameRoot_attr):
+        ATTR.set(self.mNode,_str_nameRoot_attr,'')
+    return _v
+
+def nameRoot_validate(value):
+    """
+    Validate a name root string. Returns (ok, msg). '' is valid (stop-here / none). Letters/digits starting with a letter;
+    side tokens (L, R, left, ...) are rejected so mirror-name swapping stays unambiguous.
+    """
+    _v = '' if value is None else str(value).strip()
+    if not _v:
+        return (True,'')
+    if not _re_nameRoot.match(_v):
+        return (False,"Invalid name root: '{0}'. Use letters/digits only, starting with a letter.".format(_v))
+    if _v.lower() in set(k.lower() for k in SHARED.d_sideTokenSwap):
+        return (False,"Invalid name root: '{0}' is a side token.".format(_v))
+    return (True,'')
+
+def nameRoot_strip(name, value):
+    """Strip a leading '<value>_' from a name. name = str | value = name root str. Unchanged when no match."""
+    if value and name and name.startswith(value + '_'):
+        return name[len(value) + 1:]
+    return name
+
+def nameRoot_set(self, value = None, mode = 'set', sync = True, mirror = True):
+    """
+    Set / inherit the block name root, then sync names. self = block meta | value = str ('' stops inheritance, None = '')
+    mode = 'set' | 'inherit' | sync = rename affected blocks | mirror = apply the same to the mirror block.
+    Returns True on success, False if rejected.
+    """
+    try:
+        _short = self.p_nameShort
+        _str_func = 'nameRoot_set'
+        log.debug(cgmGEN.logString_start(_str_func))
+
+        _old = nameRoot_get(self)
+        _new = ''
+        if mode == 'set':
+            _new = '' if value is None else str(value).strip()
+            _ok, _msg = nameRoot_validate(_new)
+            if not _ok:
+                log.error("|{0}| >> {1} No change | block: {2}".format(_str_func,_msg,_short))
+                return False
+            if not self.hasAttr(_str_nameRootMode_attr):
+                self.addAttr(_str_nameRootMode_attr, attrType = 'enum', enumName = 'inherit:set', keyable = False, hidden = False)
+            if not self.hasAttr(_str_nameRoot_attr):
+                self.addAttr(_str_nameRoot_attr, attrType = 'string', keyable = False, hidden = False)
+            ATTR.set(self.mNode,_str_nameRoot_attr,_new)
+            ATTR.set(self.mNode,_str_nameRootMode_attr,'set')
+        elif mode == 'inherit':
+            if self.hasAttr(_str_nameRootMode_attr):
+                ATTR.set(self.mNode,_str_nameRootMode_attr,'inherit')#attr kept; the cache is rewritten by sync
+            _new = nameRoot_get(self)
+        else:
+            log.error("|{0}| >> Unknown mode: {1} | block: {2}".format(_str_func,mode,_short))
+            return False
+
+        log.info("|{0}| >> {1} | {2} | {3} | {4}".format(_str_func,_short,mode,_old,_new))
+
+        _stateIdx = getState(self, False)
+        if _stateIdx >= BLOCKSHARE._l_blockStates.index('skeleton'):
+            log.warning("|{0}| >> Block state is skeleton or later. Built joints, controls and puppet nodes keep their "
+                        "old names until rebuilt; blockDat saved before this change will not match handles by name. | block: {1}".format(
+                            _str_func,self.p_nameShort))
+
+        mMirror = self.getMessageAsMeta('blockMirror') if mirror else None
+        if mMirror:
+            nameRoot_set(mMirror,value,mode,sync=False,mirror=False)
+
+        if sync:
+            _l_done = nameRoot_sync(self)
+            if mMirror and mMirror.mNode not in (_l_done or []):
+                nameRoot_sync(mMirror)
+        return True
+    except Exception as err:cgmGEN.cgmExceptCB(Exception,err)
+
+def nameRoot_clear(self):
+    """Name root '' here and below ("none"): a set block with an empty value stops inheritance. self = block meta."""
+    return nameRoot_set(self,'','set')
+
+def nameRoot_inherit(self):
+    """Return the block to inheriting its name root from the nearest ancestor that sets one. self = block meta."""
+    return nameRoot_set(self,None,'inherit')
+
+def nameRoot_sync(self, progressBar = True):
+    """
+    Rewrite the cached root and rename this block and every descendant that inherits from it (descendants under a
+    nested 'set' block are left alone: their value does not change). self = block meta.
+    Returns the mNode list of the blocks processed.
+    """
+    try:
+        _short = self.p_nameShort
+        _str_func = 'nameRoot_sync'
+        log.debug(cgmGEN.logString_start(_str_func))
+
+        ml_children = self.getBlockChildrenAll() or []
+        _l_childNodes = [m.mNode for m in ml_children]
+        ml = [self]
+        for mChild in ml_children:
+            _v, mSrc = nameRoot_resolve(mChild)
+            if mSrc and mSrc.mNode != self.mNode and mSrc.mNode in _l_childNodes:
+                continue#governed by a set block below self: unchanged
+            ml.append(mChild)
+
+        _progressBar = None
+        if progressBar and len(ml) > 1:
+            try:_progressBar = CGMUI.doStartMayaProgressBar(len(ml),'nameRoot sync | {0}'.format(_short),interruptableState=True)
+            except:_progressBar = None
+
+        _l_done = []
+        try:
+            for mB in ml:
+                if _progressBar:
+                    if mc.progressBar(_progressBar, q=True, isCancelled=True):
+                        log.warning("|{0}| >> Cancelled. Blocks after {1} keep their previous names.".format(_str_func,_l_done[-1] if _l_done else None))
+                        break
+                    mc.progressBar(_progressBar, e=True, status='nameRoot sync: {0}'.format(mB.p_nameShort), step=1)
+                    mc.refresh()
+                _v = nameRoot_cacheWrite(mB)
+                _vSrc, mSrc = nameRoot_resolve(mB)
+                log.info("|{0}| >> {1} nameRoot: {2} (from {3})".format(_str_func,mB.p_nameShort,_v,mSrc.p_nameShort if mSrc else None))
+                mB.doName()
+                _l_done.append(mB.mNode)
+
+                mMirror = mB.getMessageAsMeta('blockMirror')
+                if mMirror and nameRoot_get(mMirror) != _v:
+                    log.warning("|{0}| >> Mirror root differs | {1}: '{2}' | {3}: '{4}'".format(
+                        _str_func,mB.p_nameShort,_v,mMirror.p_nameShort,nameRoot_get(mMirror)))
+        finally:
+            if _progressBar:
+                CGMUI.doEndMayaProgressBar(_progressBar)
+
+        # TODO nameRoot: puppet apply (agent 2)
+        return _l_done
+    except Exception as err:cgmGEN.cgmExceptCB(Exception,err)
+
+def nameRoot_uiPrompt(self):
+    """
+    Prompt for the block name root. Set / Inherit / Stop here / Cancel. Pattern: nameModifier_uiPrompt.
+    """
+    try:
+        _short = self.p_nameShort
+        _str_func = 'nameRoot_uiPrompt'
+        log.debug(cgmGEN.logString_start(_str_func))
+
+        _v, mSrc = nameRoot_resolve(self)
+        _isSet = nameRoot_isSet(self)
+        _msg = 'Block: {0} | Name root: {1} (from {2}) | Mode: {3}\nFront-of-name token, inherited by child blocks.\nLetters/digits only, starting with a letter.'.format(
+            _short,_v or '(none)',mSrc.p_nameShort if mSrc else 'none','set' if _isSet else 'inherit')
+        if getState(self, False) >= BLOCKSHARE._l_blockStates.index('skeleton'):
+            _msg += '\nBlock is built past prerig: joints/controls rename on the next rebuild.'
+
+        _buttons = ['Set']
+        if _isSet:
+            _buttons.append('Inherit')
+        _buttons.extend(['Stop here','Cancel'])
+
+        result = mc.promptDialog(title = 'Set name root...',
+                                 message = _msg,
+                                 button = _buttons,
+                                 text = _v if _isSet else '',
+                                 defaultButton = 'Set',
+                                 cancelButton = 'Cancel',
+                                 dismissString = 'Cancel')
+        if result == 'Set':
+            _text = mc.promptDialog(query=True, text=True)
+            log.debug("|{0}| >> from prompt: {1}".format(_str_func,_text))
+            return nameRoot_set(self,_text,'set')
+        elif result == 'Inherit':
+            return nameRoot_set(self,None,'inherit')
+        elif result == 'Stop here':
+            return nameRoot_set(self,'','set')
         log.warning("|{0}| >> Change cancelled | {1}".format(_str_func,_short))
         return False
     except Exception as err:cgmGEN.cgmExceptCB(Exception,err)
