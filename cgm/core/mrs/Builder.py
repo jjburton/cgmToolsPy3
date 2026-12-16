@@ -2928,11 +2928,6 @@ class ui_blockEditor(cgmUI.cgmGUI):
                               c = cgmGEN.Callback(self.uiFunc_blockCall,
                                                   'atUtils','set_nameTag', **{}),
                               ann='Change nameTag')
-                mUI.MelButton(_mRow,
-                              label='Name Root',ut='cgmUITemplate',
-                              c = cgmGEN.Callback(self.uiFunc_blockCall,
-                                                  'atUtils','nameRoot_uiPrompt', **{}),
-                              ann='Set / edit the name root: a front-of-name token inherited by child blocks')
                 if _nameIter:
                     mUI.MelButton(_mRow,
                                   label='NameIter',ut='cgmUITemplate',
