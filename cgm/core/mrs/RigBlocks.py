@@ -4507,6 +4507,7 @@ class cgmRigMaster(cgmMeta.cgmObject):
             if puppet and not self.isReferenced():
                 log.debug("|{0}| >> puppet: {1}".format(_str_func,puppet))                            
                 ATTR.copy_to(puppet.mNode,'cgmName',self.mNode,driven='target')
+                PUPPETUTILS.nameRoot_tag(self,PUPPETUTILS.nameRoot_ofPuppet(puppet))
                 self.connectParentNode(puppet,'puppet','masterControl')
             elif not self.hasAttr('cgmName'):
                 self.addAttr('cgmName','MasterControl')

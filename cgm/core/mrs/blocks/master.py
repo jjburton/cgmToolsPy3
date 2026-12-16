@@ -713,6 +713,7 @@ def rig_cleanUp(self):
         
         #ATTR.copy_to(mBlock.moduleTarget.mNode,'cgmName',mControl.mNode,driven='target')
         mControl.doStore('cgmName','rootMotion')
+        mBlock.atBlockUtils('nameRoot_tagPartNode', mControl)
         mControl.doName()
         
         
@@ -900,6 +901,7 @@ def skeleton_build(self):
             mPuppet.connectChildNode(mJoint,'rootJoint','module')
             mJoint.connectParentNode(self,'module','rootJoint')
             mJoint.doStore('cgmName','ignore')            
+            self.atBlockUtils('nameRoot_tagPartNode', mJoint)
             #self.copyAttrTo('cgmName',mJoint.mNode,'cgmName',driven='target')
             mJoint.doStore('cgmTypeModifier','rootMotion')
             mJoint.doName()

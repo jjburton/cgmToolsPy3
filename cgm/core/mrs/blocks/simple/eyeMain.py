@@ -692,6 +692,7 @@ def rig_cleanUp(self):
             
             #ATTR.copy_to(mBlock.moduleTarget.mNode,'cgmName',mControl.mNode,driven='target')
             mControl.doStore('cgmName','rootMotion')
+            mBlock.atBlockUtils('nameRoot_tagPartNode', mControl)
             mControl.doName()
             
             

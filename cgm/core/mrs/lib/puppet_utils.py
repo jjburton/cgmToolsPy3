@@ -782,7 +782,7 @@ def anim_key(self,**kws):
 #>> Name root (cgmNameRoot): front-of-name token carried by the puppet (value = resolved root of the master block)
 #=============================================================================================================
 _str_nameRoot_attr = 'cgmNameRoot'
-_l_nameRoot_puppetLinks = ['masterSet','puppetSet','bakeSet','deleteSet','exportSet','displayLayer','controlLayer','armature']#objectSets / layers / armature do not DAG-inherit the root, so they carry the tag
+_l_nameRoot_puppetLinks = ['masterSet','puppetSet','bakeSet','deleteSet','exportSet','displayLayer','controlLayer','armature','masterControl','rootJoint']#objectSets / layers / armature do not DAG-inherit the root, so they carry the tag; masterControl / rootJoint carry it explicitly (tagged at creation) so it must be refreshed here
 
 def nameRoot_puppetGroupName(value, base):
     """
