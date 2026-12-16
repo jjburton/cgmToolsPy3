@@ -132,9 +132,10 @@ def puppetMesh_normalCheck(ml_geo, post_unite=False):
 def reorder_udAttrs(self):
     ATTR.reorder_ud(self.mNode)
     
-def get_uiString(self,showSide=True, skip = []):
+def get_uiString(self,showSide=True, skip = [], d_nameRootCache = None):
     """
     Get a snap shot of all of the controls of a rigBlock
+    d_nameRootCache = dict shared across one scroll-list refresh so the name root parent walk happens once per parent (see nameRoot_uiPrefix)
     """
     try:
         _str_func = 'get_uiString'
@@ -157,8 +158,7 @@ def get_uiString(self,showSide=True, skip = []):
                 _l_report.append( _d_scrollList_shorts.get(_v,_v) )
                 
                                     
-        if nameRoot_isSet(self):#inherit rows show nothing
-            _l_report.insert(0, nameRoot_get(self) or '(no root)')
+        _nameRootPre = nameRoot_uiPrefix(self, d_nameRootCache)[0]#'[Paul] ' set here | '<Paul> ' inherited | '' none
 
         l_name = []
 
@@ -205,7 +205,7 @@ def get_uiString(self,showSide=True, skip = []):
             
         _str = _str + (' - [{0}]'.format("-".join(l_block)))        
         
-        return _str
+        return _nameRootPre + _str#prefix is the very first characters of the label
         
     except Exception as err:
         log.debug(cgmGEN.logString_start(_str_func,'ERROR'))
@@ -750,6 +750,35 @@ def nameRoot_resolve(self):
 def nameRoot_get(self):
     """Resolved name root string for a block ('' when none). self = block meta."""
     return nameRoot_resolve(self)[0]
+
+def nameRoot_resolveCached(self, d_cache = None):
+    """
+    nameRoot_resolve for many blocks in one pass (scroll list refresh). self = block meta | d_cache = dict kept for one refresh,
+    keyed by block mNode. A set block answers from its own attr; an inheriting block asks its parent once and the answer is
+    memoised per parent, so each block's chain is walked once per refresh, not once per row. Returns (value, mSource) like nameRoot_resolve.
+    """
+    if d_cache is None:
+        return nameRoot_resolve(self)
+    if nameRoot_isSet(self):
+        return (str(self.getMayaAttr(_str_nameRoot_attr) or '').strip(), self)
+    mParent = self.p_blockParent
+    if not mParent:
+        return ('', None)
+    _key = mParent.mNode
+    if _key not in d_cache:
+        d_cache[_key] = nameRoot_resolveCached(mParent, d_cache)
+    return d_cache[_key]
+
+def nameRoot_uiPrefix(self, d_cache = None):
+    """
+    Scroll list label prefix for a block. self = block meta | d_cache = see nameRoot_resolveCached.
+    Returns (prefix, kind): '[Paul] ' + 'set' (block sets its own root) | '<Paul> ' + 'inherit' (resolved from an ancestor) | '' + 'none'.
+    """
+    if nameRoot_isSet(self):
+        _v = str(self.getMayaAttr(_str_nameRoot_attr) or '').strip()
+        return ('[{0}] '.format(_v), 'set') if _v else ('', 'none')
+    _v = nameRoot_resolveCached(self, d_cache)[0]
+    return ('<{0}> '.format(_v), 'inherit') if _v else ('', 'none')
 
 def nameRoot_getPuppetValue(self):
     """Resolved name root of the top block (normally master) = the puppet's value. self = block meta."""

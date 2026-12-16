@@ -8753,18 +8753,24 @@ class BlockScrollList(cgmScrollList):
                 i +=1
             return _check
         
+        d_nameRootCache = {}#one refresh: parent walk once per parent (block_utils.nameRoot_resolveCached)
+        d_nameRootTally = {'set':0,'inherit':0,'none':0}
         for i,mBlock in enumerate(_ml):
             _arg = mBlock.getEnumValueString('blockState')
             _color = d_state_colors.get(_arg,d_colors['center'])
             self._l_itc.append(_color)            
             self._d_itc[mBlock] = _color
-            try:_str_base = mBlock.UTILS.get_uiString(mBlock)
+            try:_str_base = mBlock.UTILS.get_uiString(mBlock, d_nameRootCache = d_nameRootCache)
             except:_str_base = 'FAIL | {0}'.format(mBlock.mNode)
+            try:d_nameRootTally[BLOCKUTILS.nameRoot_uiPrefix(mBlock,d_nameRootCache)[1]] += 1
+            except:pass
             _pre = _l_strings[i]
             if self.mActive == mBlock:
                 _pre = _pre + "[A] "
             self._l_strings.append(getString(_pre,_str_base))
             
+        log.info("[nameRoot label] rows: {0} | set: {1} | inherited: {2} | none: {3}".format(
+            len(_ml),d_nameRootTally['set'],d_nameRootTally['inherit'],d_nameRootTally['none']))
         self.update_display()
         
         if ml_sel:
