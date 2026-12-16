@@ -2500,8 +2500,11 @@ class ShapeDat(BaseDat):
         else:
             startDir = self.startDir_get()
         
-        _path = "{}.{}".format( os.path.normpath(os.path.join(startDir,
-                                                              self.mBlock.atUtils('get_partName'))),
+        _name = self.mBlock.atUtils('get_partName')
+        _root = BLOCKUTILS.nameRoot_get(self.mBlock)#full resolved root (partName only carries a differing one); unset keeps old file names
+        if _root and not _name.startswith(_root + '_'):
+            _name = '{0}_{1}'.format(_root,_name)
+        _path = "{}.{}".format( os.path.normpath(os.path.join(startDir,_name)),
                                 ShapeDat._ext)
         pprint.pprint(_path)
         
