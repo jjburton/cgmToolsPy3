@@ -2894,6 +2894,7 @@ def build_proxyMesh(self, forceNew = True, puppetMeshMode = False, skin = False,
             else:
                 mGeo.p_parent = ml_moduleJoints[0]
                 mGeo.doStore('cgmName',str_partName)
+                BLOCKUTILS.nameRoot_tagPartNode(mBlock, mGeo)
                 mGeo.addAttr('cgmIterator',i+1)
                 mGeo.addAttr('cgmType','proxyPuppetGeo')
                 mGeo.doName()            

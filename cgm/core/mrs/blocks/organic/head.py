@@ -4252,6 +4252,7 @@ def rig_frame(self):
                         mSpinGroup = mStart.doGroup(False,False,asMeta=True)
                         mSpinGroup.doCopyNameTagsFromObject(self.mModule.mNode, ignore = ['cgmName','cgmType'])	
                         mSpinGroup.addAttr('cgmName','{0}NoFlipSpin'.format(self.d_module['partName']))
+                        BLOCKUTILS.nameRoot_tagPartNode(self.mBlock, mSpinGroup)
                         mSpinGroup.doName()
             
                         mSpinGroup.parent = mRoot
@@ -4301,6 +4302,7 @@ def rig_frame(self):
             
                         mRPHandleNF.doCopyNameTagsFromObject(self.mModule.mNode, ignore = ['cgmName','cgmType'])
                         mRPHandleNF.addAttr('cgmName','{0}PoleVector'.format(self.d_module['partName']), attrType = 'string')
+                        BLOCKUTILS.nameRoot_tagPartNode(self.mBlock, mRPHandleNF)
                         mRPHandleNF.addAttr('cgmTypeModifier','noFlip')
                         mRPHandleNF.doName()
             
@@ -5770,6 +5772,7 @@ def build_proxyMesh(self, forceNew = True, puppetMeshMode = False, skin = False)
                         mGeo.parent = ml_moduleJoints[i]
                         
                     mGeo.doStore('cgmName',str_partName)
+                    BLOCKUTILS.nameRoot_tagPartNode(mBlock, mGeo)
                     mGeo.addAttr('cgmIterator',i+1)
                     mGeo.addAttr('cgmType','proxyGeo')
                     mGeo.doName()
@@ -5987,6 +5990,7 @@ def build_proxyMesh(self, forceNew = True, puppetMeshMode = False, skin = False)
             else:
                 mGeo.p_parent = mJnt
                 mGeo.doStore('cgmName',str_partName)
+                BLOCKUTILS.nameRoot_tagPartNode(mBlock, mGeo)
                 mGeo.addAttr('cgmIterator',i+1)
                 mGeo.addAttr('cgmType','proxyPuppetGeo')
                 mGeo.doName()

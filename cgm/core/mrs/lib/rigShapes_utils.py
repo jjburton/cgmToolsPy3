@@ -287,6 +287,7 @@ def ik_rp(self,mHandle = None,ml_targets = None):
 
     #mRP.doCopyNameTagsFromObject(ml_fkJoints[1].mNode,ignore=['cgmType','cgmTypeModifier'])
     mRP.doStore('cgmName',self.d_module['partName'])    
+    BLOCKUTILS.nameRoot_tagPartNode(self.mBlock, mRP)
     mRP.doStore('cgmAlias','midIK')
     mRP.doStore('cgmTypeModifier','ikPole')
     
@@ -352,6 +353,7 @@ def limbRoot(self):
         #    if ATTR.get(_short_module,a):
         #        ATTR.copy_to(_short_module,a,mLimbRoot.mNode,driven='target')
         mLimbRoot.doStore('cgmName',self.d_module['partName'])
+        BLOCKUTILS.nameRoot_tagPartNode(self.mBlock, mLimbRoot)
 
         mLimbRoot.doStore('cgmTypeModifier','limbRoot')
         mLimbRoot.doName()
@@ -396,6 +398,7 @@ def rootOrCog(self,mHandle = None):
         CORERIG.override_color(mCog.mNode,'white')
         _name = '{0}_cog'.format(self.d_module['partName'])
         mCog.doStore('cgmName',_name)
+        BLOCKUTILS.nameRoot_tagPartNode(self.mBlock, mCog)
         mCog.doStore('cgmAlias',_name)
         mCog.doName()
     
@@ -414,6 +417,7 @@ def rootOrCog(self,mHandle = None):
             
             
             mScaleRoot.doStore('cgmName',self.d_module['partName'])
+            BLOCKUTILS.nameRoot_tagPartNode(self.mBlock, mScaleRoot)
             #ATTR.copy_to(self.mModule.mNode,'cgmName',mRoot.mNode,driven='target')
             mScaleRoot.doStore('cgmTypeModifier','scaleRoot')
             mScaleRoot.doName()
@@ -443,6 +447,7 @@ def rootOrCog(self,mHandle = None):
         CORERIG.shapeParent_in_place(mRoot.mNode,mRootCrv.mNode, False)
         
         mRoot.doStore('cgmName',self.d_module['partName'])
+        BLOCKUTILS.nameRoot_tagPartNode(self.mBlock, mRoot)
         #ATTR.copy_to(self.mModule.mNode,'cgmName',mRoot.mNode,driven='target')
         mRoot.doStore('cgmTypeModifier','root')
         mRoot.doName()
@@ -1063,6 +1068,7 @@ def pivotShapes(self, mPivotHelper = None, l_pivotOrder = l_pivotOrder, mode = '
             _nameSet = NAMETOOLS.combineDict( mPivotOrig.getNameDict(ignore=['cgmType','cgmTypeModifier','cgmDirection']))
             mPivot.parent = False            
             mPivot.cgmName = "{0}_{1}".format(self.d_module['partName'], _nameSet)
+            BLOCKUTILS.nameRoot_tagPartNode(self.mBlock, mPivot)
             if mPivot.getMayaAttr('cgmDirection'):
                 mPivot.deleteAttr('cgmDirection')
             #mPivot.rename("{0}_{1}".format(self.d_module['partName'], mPivot.p_nameBase))

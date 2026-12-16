@@ -2613,6 +2613,7 @@ def rig_skeleton(self):
             l_tags = ['start','mid','end']
             for i,mJnt in enumerate([mFollowBase,mFollowMid,mFollowEnd]):
                 mJnt.doStore('cgmName',self.d_module['partName'] + '_followBase')
+                BLOCKUTILS.nameRoot_tagPartNode(self.mBlock, mJnt)
                 mJnt.doStore('cgmType',l_tags[i])
                 mJnt.doName()
             
@@ -3052,6 +3053,7 @@ def rig_shapes(self):
             CORERIG.shapeParent_in_place(mDag.mNode, _ik_shape,False)
     
             mDag.doStore('cgmName',self.d_module['partName'] + '_followBank')
+            BLOCKUTILS.nameRoot_tagPartNode(self.mBlock, mDag)
             mDag.doStore('cgmTypeModifier','ik')
             mDag.doName()
             mHandleFactory.color(mDag.mNode, controlType = 'sub')
@@ -4172,6 +4174,7 @@ def rig_frame(self):
                 mSpinGroup = mStart.doGroup(False,False,asMeta=True)
                 mSpinGroup.doCopyNameTagsFromObject(self.mModule.mNode, ignore = ['cgmName','cgmType'])	
                 mSpinGroup.addAttr('cgmName','{0}NoFlipSpin'.format(self.d_module['partName']))
+                BLOCKUTILS.nameRoot_tagPartNode(self.mBlock, mSpinGroup)
                 mSpinGroup.doName()
             
                 mSpinGroup.parent = mRoot
@@ -4260,6 +4263,7 @@ def rig_frame(self):
                 mSpinGroup = mStart.doGroup(False,False,asMeta=True)
                 mSpinGroup.doCopyNameTagsFromObject(self.mModule.mNode, ignore = ['cgmName','cgmType'])	
                 mSpinGroup.addAttr('cgmName','{0}NoFlipSpin'.format(self.d_module['partName']))
+                BLOCKUTILS.nameRoot_tagPartNode(self.mBlock, mSpinGroup)
                 mSpinGroup.doName()
             
                 mSpinGroup.parent = mRoot
@@ -5616,6 +5620,7 @@ def build_proxyMesh(self, forceNew = True,  puppetMeshMode = False, skin = False
             else:
                 mGeo.p_parent = ml_moduleJoints[i]
                 mGeo.doStore('cgmName',str_partName)
+                BLOCKUTILS.nameRoot_tagPartNode(mBlock, mGeo)
                 mGeo.addAttr('cgmIterator',i+1)
                 mGeo.addAttr('cgmType','proxyPuppetGeo')
                 mGeo.doName()

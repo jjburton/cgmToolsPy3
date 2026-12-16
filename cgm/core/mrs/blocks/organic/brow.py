@@ -2905,6 +2905,7 @@ def build_proxyMesh(self, forceNew = True, puppetMeshMode = False, simpleMeshMod
             ATTR.break_connection(mDup.mNode,'v')
             mDup.v = True
             mDup.doStore('cgmName',str_partName)
+            BLOCKUTILS.nameRoot_tagPartNode(mBlock, mDup)
             mDup.addAttr('cgmType','proxyPuppetGeo')
             mDup.doName()
             ml_puppet.append(mDup)

@@ -4157,6 +4157,7 @@ def rig_frame(self):
         #IK...
         mIKGroup = mSettings.doCreateAt()
         mIKGroup.doStore('cgmName',self.d_module['partName'])
+        BLOCKUTILS.nameRoot_tagPartNode(self.mBlock, mIKGroup)
         mIKGroup.doStore('cgmTypeModifier','ik')
         mIKGroup.doName()
         mPlug_IKon.doConnectOut("{0}.visibility".format(mIKGroup.mNode))
@@ -4169,6 +4170,7 @@ def rig_frame(self):
         #FK...
         FKGroup = mSettings.doCreateAt()
         FKGroup.doStore('cgmName',self.d_module['partName'])        
+        BLOCKUTILS.nameRoot_tagPartNode(self.mBlock, FKGroup)
         FKGroup.doStore('cgmTypeModifier','FK')
         FKGroup.doName()
         mPlug_FKon.doConnectOut("{0}.visibility".format(FKGroup.mNode))
@@ -4716,6 +4718,7 @@ def create_lidFollow(self):
         
         mClamp = cgmMeta.cgmNode(nodeType='clamp')
         mClamp.doStore('cgmName',self.d_module['partName'])
+        BLOCKUTILS.nameRoot_tagPartNode(self.mBlock, mClamp)
         mClamp.addAttr('cgmTypeModifier',k)
         mClamp.doName()
         md_dat[k]['mClamp'] = mClamp
@@ -4723,6 +4726,7 @@ def create_lidFollow(self):
         if k == 'lwr':
             mRemap = cgmMeta.cgmNode(nodeType='remapValue')
             mRemap.doStore('cgmName',self.d_module['partName'])
+            BLOCKUTILS.nameRoot_tagPartNode(self.mBlock, mRemap)
             mRemap.addAttr('cgmTypeModifier','lwr')
             mRemap.doName()
             md_dat[k]['mRemap'] = mRemap
@@ -6200,6 +6204,7 @@ def build_proxyMesh(self, forceNew = True, skin = False, puppetMeshMode = False,
                     mLoftSurface.overrideDisplayType = 2
             
                     mLoftSurface.doStore('cgmName',"{0}_{1}Lid".format(str_partName,k),attrType='string')
+                    BLOCKUTILS.nameRoot_tagPartNode(mBlock, mLoftSurface)
                     mLoftSurface.doStore('cgmType','proxy')
                     mLoftSurface.doName()
                     log.debug("|{0}| loft node: {1}".format(_str_func,_loftNode))
@@ -6251,6 +6256,7 @@ def build_proxyMesh(self, forceNew = True, skin = False, puppetMeshMode = False,
                     mShapeSource.overrideDisplayType = 2
             
                     mShapeSource.doStore('cgmName',"{0}_{1}Lid".format(str_partName,k),attrType='string')
+                    BLOCKUTILS.nameRoot_tagPartNode(mBlock, mShapeSource)
                     mShapeSource.doStore('cgmType','proxy')
                     mShapeSource.doName()
 
@@ -6360,6 +6366,7 @@ def build_proxyMesh(self, forceNew = True, skin = False, puppetMeshMode = False,
             ATTR.break_connection(mDup.mNode,'v')
             mDup.v = True
             mDup.doStore('cgmName',str_partName)
+            BLOCKUTILS.nameRoot_tagPartNode(mBlock, mDup)
             mDup.addAttr('cgmType','proxyPuppetGeo')
             mDup.doName()
             ml_puppet.append(mDup)
