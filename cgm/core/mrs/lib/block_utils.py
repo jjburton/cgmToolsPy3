@@ -767,12 +767,19 @@ def nameRoot_partNamePrefix(self):
 
 def nameRoot_tagPartNode(self, mObj):
     """
-    Call right after storing a partName as mObj's cgmName. self = block meta | mObj = node named from the partName.
-    partName already holds a differing root -> nothing; otherwise tag the node with the puppet value so it carries it
-    (objectSets / layers do not inherit through the DAG).
+    Call right after storing a partName-derived cgmName on mObj, before doName. self = block meta | mObj = node.
+    Every partName-named node carries its own root explicitly (nodes inherit tags through the DAG on later renames,
+    so an untagged node would pick up the puppet's root and double it). A differing block root is already in the
+    partName: strip it from the stored cgmName and store it as cgmNameRoot, so the name comes out '<root>_<part>...'
+    once. Otherwise store the puppet value. Returns True when a tag was stored.
     """
-    if nameRoot_partNamePrefix(self):
-        return False
+    _prefix = nameRoot_partNamePrefix(self)
+    if _prefix:
+        _name = mObj.getMayaAttr('cgmName')
+        if isinstance(_name, str) and _name.startswith(_prefix + '_'):
+            mObj.doStore('cgmName', nameRoot_strip(_name, _prefix))
+        mObj.doStore(_str_nameRoot_attr, _prefix)
+        return True
     _v = nameRoot_getPuppetValue(self)
     if _v:
         mObj.doStore(_str_nameRoot_attr, _v)
