@@ -1203,6 +1203,16 @@ def anim_key(self,**kws):
         
     except Exception as err:cgmGEN.cgmExceptCB(Exception,err)
 
+def nameRoot_ofModule(self):
+    """
+    Resolved name root string of a module ('' when none). self = module meta.
+    Uses the rigBlock's rule-B resolver (block_utils.nameRoot_get via atUtils, import cycle); no block -> the root tag the node carries.
+    """
+    mBlock = self.getMessageAsMeta('rigBlock')
+    if mBlock:
+        return str(mBlock.atUtils('nameRoot_get') or '')
+    return str(NAMETOOLS.nameRoot_ofNodeStr(self.mNode) or '')
+
 def siblings_get(self,matchType = True, excludeSelf = True, matchName=False):
     _str_func = 'siblings_get'
     log.debug("|{0}| >>  {1}".format(_str_func,self)+ '-'*80)
@@ -1219,6 +1229,7 @@ def siblings_get(self,matchType = True, excludeSelf = True, matchName=False):
     if not mModuleParent:
         return False
     
+    _nameRoot = nameRoot_ofModule(self)#Same part names can live under different name roots
     ml_match = []
     ml_children = mModuleParent[0].atUtils('moduleChildren_get')
     for mChild in ml_children:
@@ -1231,6 +1242,8 @@ def siblings_get(self,matchType = True, excludeSelf = True, matchName=False):
         if not mChild.moduleParent == mModuleParent[0]:
             _match = False
             continue
+        if _match and nameRoot_ofModule(mChild) != _nameRoot:
+            _match = False
         if _match:ml_match.append(mChild)
     
     if excludeSelf:
@@ -1271,6 +1284,7 @@ def mirror_get(self,recheck=False):
         d[plug] = tags_self.get(plug, False)
         
     log.debug("|{0}| >>  looking for: {1}".format(_str_func,d))
+    _nameRoot = nameRoot_ofModule(self)#Same part names can live under different name roots (Bot_R_arm vs Catcher_R_arm)
 
     mModulePuppet  = self.getMessage('modulePuppet',asMeta=True)
     
@@ -1294,8 +1308,12 @@ def mirror_get(self,recheck=False):
                 log.debug("|{0}| >> fail: {1}:{2} | {3}".format(_str_func,a,v,child_v))
                 _match = False
                 continue
+        if _match and nameRoot_ofModule(mChild) != _nameRoot:
+            log.debug("|{0}| >> fail: nameRoot {1} | {2}".format(_str_func,_nameRoot,mChild))
+            _match = False
         if _match:ml_match.append(mChild)
     
+    log.info("|{0}| nameRoot: '{1}' | candidates: {2} | match: {3}".format(_str_func,_nameRoot,len(ml_children),[m.p_nameShort for m in ml_match]))
     if len(ml_match)>1:
         pprint.pprint(vars())
         raise ValueError("Shouldn't have found more than one mirror module!")

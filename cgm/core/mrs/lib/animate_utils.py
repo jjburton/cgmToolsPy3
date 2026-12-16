@@ -375,7 +375,11 @@ class dat(object):
             _m = {}
 
             #Mirror...
-            _m['mMirror'] = mModule.UTILS.mirror_get(mModule)
+            try:
+                _m['mMirror'] = mModule.UTILS.mirror_get(mModule)
+            except Exception as err:#A bad mirror lookup must not drop the whole module (no controls in context)
+                log.warning("|module_get| mirror lookup failed for {0}: {1}".format(mModule.p_nameShort, err))
+                _m['mMirror'] = False
 
             #Children...
             ml_children = mModule.UTILS.moduleChildren_get(mModule) or []
@@ -1636,7 +1640,11 @@ def get_buffer_dat(update = False):
                     _res['mModules'].append(mModule)
                     
                 #Mirror...
-                _m['mMirror'] = mModule.UTILS.mirror_get(mModule)
+                try:
+                    _m['mMirror'] = mModule.UTILS.mirror_get(mModule)
+                except Exception as err:
+                    log.warning("|module_get| mirror lookup failed for {0}: {1}".format(mModule.p_nameShort, err))
+                    _m['mMirror'] = False
     
                 
                 #Children...
