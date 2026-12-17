@@ -9,7 +9,7 @@ Website : https://github.com/jjburton/cgmTools/wiki
 ================================================================
 """
 __MAYALOCAL = "cgmGEN"
-__RELEASE = "26.11.06.01"
+__RELEASE = "26.12.17.01"
 __BRANCH = "Fall26"
 
 import maya.cmds as mc
