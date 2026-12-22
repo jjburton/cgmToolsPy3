@@ -2076,7 +2076,8 @@ def skeleton_build(self, forceNew = True):
         
     ml_joints[0].parent = False
     
-    _radius = self.jointRadius #self.atUtils('get_shapeOffset')
+    #Measured, so joints can differ from jointRadius and its preview: that attr also sizes controls and is left alone
+    _radius = self.atUtils('jointRadius_fromFormSections')
     #_radius = DIST.get_distance_between_points(ml_joints[0].p_position, ml_joints[-1].p_position)/ 10
     #MATH.get_space_value(5)
 
