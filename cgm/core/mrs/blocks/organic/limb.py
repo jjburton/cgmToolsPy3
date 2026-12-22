@@ -4329,6 +4329,26 @@ def _limb_bezier_section_mid_span_drivers(mStart, mEnd, ml_mains, md_subs):
     return m_fwd, m_back
 
 
+def _limb_bezier_section_mid_ribbon_joints(ml_drivers):
+    """
+    Joints for the mid ribbon (jointList ends + skin influences), one per span driver.
+    Tangent subs are transforms, so each gets a child joint; a main fallback is already a joint.
+    """
+    ml_joints = []
+    for mDriver in ml_drivers:
+        if mDriver.getMayaType() == 'joint':
+            ml_joints.append(mDriver)
+            continue
+        mJnt = mDriver.doCreateAt('joint', setClass='cgmObject')
+        mJnt.p_parent = mDriver
+        mJnt.rename('{0}_midRibbonDriver'.format(mDriver.p_nameBase))
+        mJnt.drawStyle = 2
+        ATTR.set(mJnt.mNode, 'radius', 0)
+        mDriver.doStore('midRibbonDriver', mJnt.mNode, 'msg')
+        ml_joints.append(mJnt)
+    return ml_joints
+
+
 def _limb_bezier_main_forward_driver(
         mMain, ml_mains, md_subs, mRigNull=None, section_idx=None,
         mBlock=None, int_roll_set_len=0, md_mains_by_section=None):
@@ -4366,6 +4386,7 @@ def _limb_rig_segments_bezier_section_mid(
     segmentMidIKSetup after CV wire.
     prntConstraint: start main forward + end main back subs drive mid masterGroup.
     linearTrack / cubicTrack: track on span curve; masterGroup orients to section start-handle forward sub.
+    ribbon / ribbonLive: ribbon skinned to joints under the span drivers; drivers still scale masterGroup.
     """
     _str_func = '_limb_rig_segments_bezier_section_mid'
     md_mains_by_section = getattr(self, 'md_bezierSegMainsBySection', None) or {}
@@ -4402,8 +4423,17 @@ def _limb_rig_segments_bezier_section_mid(
             maintainOffset=True)
         return
 
+    ml_segHandles = ml_drivers
+    if _str_midSetup in ['ribbon', 'ribbonLive']:
+        ml_segHandles = _limb_bezier_section_mid_ribbon_joints(ml_drivers)
+        log.info(cgmGEN.logString_msg(
+            _str_func,
+            'section {0} | {1} | ribbon joints {2} -> {3}'.format(
+                section_idx, _str_midSetup,
+                ml_segHandles[0].p_nameShort, ml_segHandles[-1].p_nameShort)))
+
     RIGFRAME.limb_segment_mid(
-        self, mControlMid, ml_drivers, section_idx, mRoot,
+        self, mControlMid, ml_segHandles, section_idx, mRoot,
         ml_trackHandles=ml_drivers)
     if _str_midSetup in ['linearTrack', 'cubicTrack']:
         m_orient_fwd = _limb_bezier_main_forward_driver(
