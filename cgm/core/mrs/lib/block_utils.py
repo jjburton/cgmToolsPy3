@@ -19,6 +19,7 @@ import time
 import os
 import pprint
 import sys
+import math
 # From Red9 =============================================================
 from Red9.core import Red9_Meta as r9Meta
 from Red9.core import Red9_AnimationUtils as r9Anim
@@ -8552,6 +8553,44 @@ def jointRadius_guess(self,sizeTarget = None):
 
     log.info("|{0}| >> Initial: {1} | Now: {2}".format(_str_func,_initial,self.jointRadius))
     return self.jointRadius
+
+
+def jointRadius_fromFormSections(self):
+    """
+    Skeleton joint radius measured from the shaped form sections. Returns the radius, changes no attr.
+
+    Each section's width is its loftCurve arc length / pi (round equivalent), so block rotation does not matter.
+    Radius is .1 of the median width, with a minimum that scales with the limb length.
+    """
+    _str_func = 'jointRadius_fromFormSections'
+    _blockRadius = self.jointRadius
+    ml_formHandles = self.msgList_get('formHandles') or []
+
+    ml_sections = []
+    for mHandle in ml_formHandles:
+        ml_sections.append(mHandle)
+        ml_sections.extend(mHandle.msgList_get('subShapers') or [])
+
+    l_widths = []
+    for mSection in ml_sections:
+        mLoft = mSection.getMessageAsMeta('loftCurve')
+        if not mLoft:
+            continue
+        l_lengths = [CURVES.get_shapeArcLength(mShape.mNode) for mShape in mLoft.getShapes(asMeta=True) or []
+                     if mShape.getMayaType() == 'nurbsCurve']
+        if l_lengths:
+            l_widths.append(max(l_lengths) / math.pi)
+
+    if not l_widths:
+        log.warning("|{0}| >> no form section curves to measure | using block jointRadius: {1}".format(_str_func,_blockRadius))
+        return _blockRadius
+
+    _length = DIST.get_distance_between_points(ml_formHandles[0].p_position, ml_formHandles[-1].p_position)
+    _min = _length * .0025
+    _radius = max(MATH.median(l_widths) * .1, _min)
+
+    log.info("|{0}| >> sections: {1} | widths: {2} | length: {3} | min: {4} | block jointRadius: {5} | joint radius: {6}".format(_str_func, len(l_widths), [round(v,3) for v in l_widths], round(_length,3), round(_min,4), _blockRadius, _radius))
+    return _radius
 
 
     

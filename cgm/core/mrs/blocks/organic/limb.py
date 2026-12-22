@@ -3422,9 +3422,10 @@ def skeleton_build(self, forceNew = True):
     
 
     ml_joints[0].parent = False
-    
-    _radius = self.jointRadius
-    
+
+    #Measured, so joints can differ from jointRadius and its preview: that attr also sizes controls and is left alone
+    _radius = self.atUtils('jointRadius_fromFormSections')
+
     for mJoint in ml_joints:
         mJoint.displayLocalAxis = 1
         mJoint.radius = _radius
