@@ -71,6 +71,7 @@ class ui(cgmUI.cgmGUI):
         self.var_p4_client = cgmMeta.cgmOptionVar(P4UTIL.OPT_P4_CLIENT, varType='string', defaultValue='')
         self._l_opened_entries = []
         self._p4_status_dat = None
+        self._onStatusChanged = None  # optional opener callback, set per showUI
         self._d_opened_cl_ui = {}
         self._l_shelved_entries = []
         self._d_shelved_cl_ui = {}
@@ -100,10 +101,15 @@ class ui(cgmUI.cgmGUI):
         super(ui, self).reload()
 
     @classmethod
-    def showUI(cls):
-        """Reuse existing cgmP4 window when still open."""
+    def showUI(cls, onStatusChanged=None):
+        """Reuse existing cgmP4 window when still open.
+
+        onStatusChanged: optional no-arg callable stored on the window instance (replaced on every
+        open, since the window is reused) and run after each uiFunc_refresh. Standalone opens pass None.
+        """
         if cls.Exists():
             _ui = cls.Get()
+            _ui._onStatusChanged = onStatusChanged
             _ui.show(forceDefaultSize=False)
             # Reused window shows its last buffer — re-render if the login ticket expired since.
             _dat = getattr(_ui, '_p4_status_dat', None) or {}
@@ -112,7 +118,9 @@ class ui(cgmUI.cgmGUI):
                 if _user and _client and not P4UTIL.verify_cached_login(p4_user=_user, p4_client=_client):
                     uiFunc_refresh(_ui)
             return _ui
-        return cls()
+        _ui = cls()
+        _ui._onStatusChanged = onStatusChanged
+        return _ui
 
     def _build_collapse_frame(
             self, parent, label, option_name, default_collapsed=0,
@@ -1397,6 +1405,18 @@ def uiFunc_print_log(self):
 
 
 def uiFunc_refresh(self, force=False):
+    """Refresh cgmP4 status panel, then notify the opener (optional) that P4 status may have changed."""
+    uiFunc_refresh_render(self, force=force)
+    _callback = getattr(self, '_onStatusChanged', None)
+    if _callback is None:
+        return
+    try:
+        _callback()
+    except Exception as err:
+        log.error('cgmP4 onStatusChanged callback failed | {0}'.format(err))
+
+
+def uiFunc_refresh_render(self, force=False):
     _user, _client = uiFunc_get_connection(self)
     if force:
         P4UTIL.save_connection_prefs(p4_user=_user, p4_client=_client)

@@ -318,13 +318,14 @@ def cgmDynamicsTool():
     cgmDynSimTool()
 
 
-def cgmP4Tool():
+def cgmP4Tool(onStatusChanged=None):
+    """Open cgmP4. onStatusChanged: optional no-arg callable run after cgmP4 refreshes its P4 status."""
     try:
         import cgm.core.lib.perforce as P4UTIL
         import cgm.core.tools.p4Tool as P4TOOL
         cgmGEN._reloadMod(P4UTIL)
         cgmGEN._reloadMod(P4TOOL)
-        P4TOOL.ui.showUI()
+        P4TOOL.ui.showUI(onStatusChanged=onStatusChanged)
     except Exception as err:
         cgmGEN.cgmException(Exception, err)
 

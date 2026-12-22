@@ -6661,16 +6661,32 @@ example:
         except Exception as err:
             log.debug(log_msg('_invalidate_p4_directory_for_column', err))
 
+    def _refresh_project_p4_status_for_scene_refresh(self):
+        """Scene refresh icons: re-query a stale P4 connection once and update the Project row button."""
+        try:
+            import cgm.core.lib.perforce as P4UTIL
+            if not P4UTIL.query_project_p4_status().get('connected'):
+                # Forced query flushes the P4 session status cache (not a module reload).
+                log.info('P4 refresh flow | P4 not connected: forcing status re-query (session cache cleared)')
+                PROJECT.uiProject_refresh_p4_status(self, True)
+            else:
+                PROJECT.uiProject_refresh_p4_status(self)
+        except Exception as err:
+            log.debug(log_msg('_refresh_project_p4_status_for_scene_refresh', err))
+
     def _refreshSubTypeList(self, *args):
         self._invalidate_p4_directory_for_column('sets')
+        self._refresh_project_p4_status_for_scene_refresh()
         self._republish_navigation_lists(from_level='sets')
 
     def _refreshVariationList(self, *args):
         self._invalidate_p4_directory_for_column('variation')
+        self._refresh_project_p4_status_for_scene_refresh()
         self._republish_navigation_lists(from_level='variation')
 
     def _refreshVersionList(self, *args):
         self._invalidate_p4_directory_for_column('version')
+        self._refresh_project_p4_status_for_scene_refresh()
         self._republish_navigation_lists(from_level='version')
 
     def _scene_p4_active_list_key(self):

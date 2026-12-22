@@ -545,7 +545,7 @@ def uiProject_build_p4_status_row(self, parent):
         align='center',
         ann='Open cgmP4 tool (user/client, opened files, path query)',
         bgc=cgmUI.guiButtonColor,
-        c=cgmGEN.Callback(uiProject_open_p4_tool),
+        c=cgmGEN.Callback(uiProject_open_p4_tool, self),
     )
     _row.setStretchWidget(self.uiBtn_p4Status)
     _p4_icon_kw = dict(
@@ -584,9 +584,23 @@ def uiProject_build_p4_status_row(self, parent):
     _row.layout()
 
 
-def uiProject_open_p4_tool(*args):
+def uiProject_open_p4_tool(self, *args):
     import cgm.core.tools.lib.tool_calls as TOOLCALLS
-    TOOLCALLS.cgmP4Tool()
+    TOOLCALLS.cgmP4Tool(onStatusChanged=cgmGEN.Callback(uiProject_on_p4_tool_status_changed, self))
+
+
+def uiProject_on_p4_tool_status_changed(self, *args):
+    """cgmP4 refreshed its status: update the Project P4 button. No-op if this window is gone."""
+    _btn = getattr(self, 'uiBtn_p4Status', None)
+    try:
+        _alive = _btn is not None and mc.control(str(_btn), q=True, exists=True)
+    except Exception:
+        _alive = False
+    if not _alive:
+        log.info('P4 refresh flow | cgmP4 status changed but Project P4 button no longer exists; skipping')
+        return
+    log.info('P4 refresh flow | cgmP4 status changed -> refreshing Project P4 status')
+    uiProject_refresh_p4_status(self, True)
 
 
 def uiProject_p4_project_content_path(self):
@@ -1148,6 +1162,9 @@ def uiProject_refresh_p4_status(self, force=False):
     import cgm.core.lib.perforce as P4UTIL
     _dat = P4UTIL.query_project_p4_status(force=force)
     _connected = bool(_dat.get('connected'))
+    if force:
+        log.info('P4 refresh flow | P4 status re-queried: connected={0} authExpired={1}'.format(
+            _connected, bool(_dat.get('authExpired'))))
     _bgc = _colorGood if _connected else _colorWarn
     if _connected:
         _text = 'Connected'
