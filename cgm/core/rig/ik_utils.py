@@ -7720,7 +7720,7 @@ def IKHandle_addSplineIKTwist(ikHandle, advancedTwistSetup=False, twistSetupMode
         mPlug_twistType = cgmMeta.cgmAttr(
             mi_crv.mNode, 'twistType', attrType='enum',
             enum=":".join(mPlug_existingTwistType.p_enum))
-        mPlug_twistType.p_value = 'linear'
+        mPlug_twistType.p_value = 0  # Linear (enum labels copied from ikHandle.twistType)
     else:
         mPlug_existingTwistType = cgmMeta.cgmAttr(mi_ikHandle,'twistType')
         mPlug_twistType = cgmMeta.cgmAttr(mi_crv,'twistType', attrType = 'enum', enum = ":".join(mPlug_existingTwistType.p_enum))
