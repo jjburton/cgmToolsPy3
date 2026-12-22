@@ -6669,6 +6669,9 @@ example:
                 # Forced query flushes the P4 session status cache (not a module reload).
                 log.info('P4 refresh flow | P4 not connected: forcing status re-query (session cache cleared)')
                 PROJECT.uiProject_refresh_p4_status(self, True)
+            elif not P4UTIL.verify_cached_login():  # one p4 call; resolves user/client from prefs/env
+                log.info('P4 refresh flow | cached login no longer valid: forcing status re-query')
+                PROJECT.uiProject_refresh_p4_status(self, True)
             else:
                 PROJECT.uiProject_refresh_p4_status(self)
         except Exception as err:

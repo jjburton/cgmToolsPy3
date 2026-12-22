@@ -599,8 +599,8 @@ def uiProject_on_p4_tool_status_changed(self, *args):
     if not _alive:
         log.info('P4 refresh flow | cgmP4 status changed but Project P4 button no longer exists; skipping')
         return
-    log.info('P4 refresh flow | cgmP4 status changed -> refreshing Project P4 status')
-    uiProject_refresh_p4_status(self, True)
+    log.info('P4 refresh flow | cgmP4 status changed -> re-reading Project P4 status (cgmP4 already refreshed the cache)')
+    uiProject_refresh_p4_status(self)
 
 
 def uiProject_p4_project_content_path(self):
