@@ -1584,7 +1584,19 @@ def skeleton_build(self, forceNew = True):
     mJoint.rotateOrder = 5
     
     mJoint.displayLocalAxis = 1
-    mJoint.radius = self.atUtils('get_shapeOffset') 
+    #Measured from the shaped geo, picking the shape in the same order rig_controls does
+    mShapeHelper = self.getMessageAsMeta('shapeHelper')
+    if mShapeHelper:
+        _radius = self.atUtils('jointRadius_fromShape', mShapeHelper)
+    elif self.getEnumValueString('proxyShape') == 'shapers':
+        _radius = self.atUtils('jointRadius_fromFormSections')
+    else:
+        _radius = self.atUtils('jointRadius_fromShape', ml_formHandles[0] if ml_formHandles else None)
+        
+    if _radius is None:
+        _radius = self.atUtils('get_shapeOffset')
+        log.warning("|{0}| >> shape not measured | using shapeOffset: {1}".format(_str_func,_radius))
+    mJoint.radius = _radius
     
     return mJoint.mNode        
 

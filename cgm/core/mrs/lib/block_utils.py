@@ -8593,6 +8593,44 @@ def jointRadius_fromFormSections(self):
     return _radius
 
 
+def jointRadius_fromShape(self, mShape):
+    """
+    Skeleton joint radius measured from one shaped curve object. Returns the radius or None, changes no attr.
+
+    Dimensions are the local curve shape bounds times world scale, so block rotation does not matter.
+    Radius is .1 of the median dimension, with a minimum that scales with the longest one.
+    """
+    _str_func = 'jointRadius_fromShape'
+    if not mShape:
+        log.warning("|{0}| >> block: {1} | no shape object to measure".format(_str_func,self.p_nameShort))
+        return None
+
+    l_min = []
+    l_max = []
+    for mCurve in mShape.getShapes(asMeta=True) or []:
+        if mCurve.getMayaType() == 'nurbsCurve':
+            l_min.append(ATTR.get(mCurve.mNode,'boundingBoxMin'))
+            l_max.append(ATTR.get(mCurve.mNode,'boundingBoxMax'))
+
+    if not l_min:
+        log.warning("|{0}| >> block: {1} | no nurbsCurve shapes to measure: {2}".format(_str_func,self.p_nameShort,mShape.p_nameShort))
+        return None
+
+    l_scale = TRANS.scaleLossy_get(mShape.mNode)
+    l_size = [(max(v[i] for v in l_max) - min(v[i] for v in l_min)) * abs(l_scale[i]) for i in range(3)]
+
+    _longest = max(l_size)
+    if MATH.is_float_equivalent(_longest, 0):
+        log.warning("|{0}| >> block: {1} | zero size shape: {2}".format(_str_func,self.p_nameShort,mShape.p_nameShort))
+        return None
+
+    _min = _longest * .0025
+    _radius = max(MATH.median(l_size) * .1, _min)
+
+    log.info("|{0}| >> block: {1} | shape: {2} | size: {3} | min: {4} | joint radius: {5}".format(_str_func, self.p_nameShort, mShape.p_nameShort, [round(v,3) for v in l_size], round(_min,4), _radius))
+    return _radius
+
+
     
 def form(self):
     _str_func = 'form'

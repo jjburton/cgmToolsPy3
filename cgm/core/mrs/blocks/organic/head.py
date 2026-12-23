@@ -1934,7 +1934,6 @@ def skeleton_build(self, forceNew = True):
         _str_func = '[{0}] > skeleton_build'.format(_short)
         log.debug("|{0}| >> ...".format(_str_func)) 
         
-        _radius = self.jointRadius #self.atUtils('get_shapeOffset')
         mModule = self.atUtils('module_verify')
         
         ml_joints = []
@@ -2061,7 +2060,18 @@ def skeleton_build(self, forceNew = True):
         
         for mJnt in ml_joints:
             mJnt.displayLocalAxis = 1
-            mJnt.radius = _radius
+            
+        #Head and neck are shaped separately, so they are measured separately
+        _radiusHead = self.atUtils('jointRadius_fromShape', ml_formHandles[0])
+        if _radiusHead is None:
+            _radiusHead = self.jointRadius
+            log.warning("|{0}| >> head shape not measured | using block jointRadius: {1}".format(_str_func,_radiusHead))
+        mHead_jnt.radius = _radiusHead
+        
+        if self.neckBuild:
+            _radiusNeck = self.atUtils('jointRadius_fromFormSections')
+            for mJnt in ml_joints[:-1]:
+                mJnt.radius = _radiusNeck
         #if len(ml_joints) > 1:
             #mHead_jnt.radius = ml_joints[-1].radius * 3
     
