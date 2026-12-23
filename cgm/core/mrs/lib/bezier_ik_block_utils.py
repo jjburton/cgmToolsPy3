@@ -2458,13 +2458,16 @@ def rig_controls_bezier_segment_handles(
     if d_mid_spaces.get('addSpacePivots'):
         d_mid_spaces.pop('addSpacePivots')
 
+    # Subs are doCreateAt children of their main (same frame), so both mirror alike.
+    str_mirrorAxis = 'translateX,rotateY,rotateZ'
+
     md_registered = {}
     for i, mMain in enumerate(ml_mains):
         _d = MODULECONTROL.register(
             mMain,
             addDynParentGroup=True,
             mirrorSide=self.d_module['mirrorDirection'],
-            mirrorAxis='translateX,rotateY,rotateZ',
+            mirrorAxis=str_mirrorAxis,
             makeAimable=True,
             **d_mid_spaces)
         mMain = _d['mObj']
@@ -2478,11 +2481,6 @@ def rig_controls_bezier_segment_handles(
             mPlug_visSub.p_combinedShortName,
             '{0}.visibility'.format(mMain.masterGroup.mNode))
         ATTR.set_hidden(mMain.mNode, 'radius', True)
-
-    if self.d_module['mirrorDirection'] == 'Centre':
-        _bezier_sub_mirror_axis = 'translateY,translateZ,rotateY,rotateZ'
-    else:
-        _bezier_sub_mirror_axis = 'translateX,translateY,rotateZ'
 
     ml_subs = (
         mRigNull.msgList_get('bezierIKSubControls')
@@ -2499,7 +2497,7 @@ def rig_controls_bezier_segment_handles(
             mSub,
             addDynParentGroup=False,
             mirrorSide=self.d_module['mirrorDirection'],
-            mirrorAxis=_bezier_sub_mirror_axis,
+            mirrorAxis=str_mirrorAxis,
             makeAimable=False)
         mSub = _d['mObj']
         md_registered[nid] = mSub
@@ -2541,13 +2539,16 @@ def rig_controls_bezier_segment_parent_hips_chain(
     m_chain_end = mRigNull.getMessageAsMeta('bezierIKChainEnd')
     str_vis_sub = mPlug_visSub.p_combinedShortName
 
+    # Subs are doCreateAt children of their main (same frame), so both mirror alike.
+    str_mirrorAxis = 'translateX,rotateY,rotateZ'
+
     md_registered = {}
     for mMain in ml_mains:
         _d = MODULECONTROL.register(
             mMain,
             addDynParentGroup=True,
             mirrorSide=self.d_module['mirrorDirection'],
-            mirrorAxis='translateX,rotateY,rotateZ',
+            mirrorAxis=str_mirrorAxis,
             makeAimable=True,
             **d_mid_spaces)
         mMain = _d['mObj']
@@ -2587,11 +2588,6 @@ def rig_controls_bezier_segment_parent_hips_chain(
             'controlSegMidIK',
             [mObj.mNode for mObj in self.ml_ikMidControls])
 
-    if self.d_module['mirrorDirection'] == 'Centre':
-        _bezier_sub_mirror_axis = 'translateY,translateZ,rotateY,rotateZ'
-    else:
-        _bezier_sub_mirror_axis = 'translateX,translateY,translateZ'
-
     ml_subs = (
         mRigNull.msgList_get('bezierIKSubControls')
         or self.ml_bezierIKSubControls
@@ -2606,7 +2602,7 @@ def rig_controls_bezier_segment_parent_hips_chain(
             mSub,
             addDynParentGroup=False,
             mirrorSide=self.d_module['mirrorDirection'],
-            mirrorAxis=_bezier_sub_mirror_axis,
+            mirrorAxis=str_mirrorAxis,
             makeAimable=False)
         mSub = _d['mObj']
         md_registered[mSub.mNode] = mSub

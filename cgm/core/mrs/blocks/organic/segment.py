@@ -3245,6 +3245,9 @@ def rig_controls(self):
                 if mBlock.ikSetup:
                     self.atUtils('get_switchTarget', mObj, mObj.getMessageAsMeta('sourceJoint').getMessage('blendJoint')[0])
         
+        # Subs are doCreateAt children of their main (same frame), so both mirror alike.
+        str_mirrorAxis = 'translateX,rotateY,rotateZ'
+
         #ControlIK ========================================================================================
         mControlIK = False
         ml_blend = mRigNull.msgList_get('blendJoints')
@@ -3256,9 +3259,9 @@ def rig_controls(self):
             log.debug("|{0}| >> Found controlIK : {1}".format(_str_func, mControlIK))
             
             _d = MODULECONTROL.register(mControlIK,
-                                        addDynParentGroup = True, 
+                                        addDynParentGroup = True,
                                         mirrorSide= self.d_module['mirrorDirection'],
-                                        mirrorAxis="translateX,rotateY,rotateZ",
+                                        mirrorAxis=str_mirrorAxis,
                                         makeAimable = True,
                                         **d_controlSpaces)
             
@@ -3278,9 +3281,9 @@ def rig_controls(self):
             log.debug("|{0}| >> Found controlBaseIK : {1}".format(_str_func, mControlBaseIK))
             
             _d = MODULECONTROL.register(mControlBaseIK,
-                                        addDynParentGroup = True, 
+                                        addDynParentGroup = True,
                                         mirrorSide= self.d_module['mirrorDirection'],
-                                        mirrorAxis="translateX,rotateY,rotateZ",
+                                        mirrorAxis=str_mirrorAxis,
                                         makeAimable = True,
                                         **d_controlSpaces)
                                         
@@ -3306,9 +3309,9 @@ def rig_controls(self):
             if d_mid.get('addSpacePivots'):d_mid.pop('addSpacePivots')
             for i, mHandle in enumerate(self.ml_ikMidControls):
                 _d = MODULECONTROL.register(mHandle,
-                                            addDynParentGroup = True, 
+                                            addDynParentGroup = True,
                                             mirrorSide= self.d_module['mirrorDirection'],
-                                            mirrorAxis="translateX,rotateY,rotateZ",
+                                            mirrorAxis=str_mirrorAxis,
                                             makeAimable = True,
                                             **d_mid)
                 
@@ -3375,17 +3378,13 @@ def rig_controls(self):
             if ml_bezierIKSubs:
                 log.debug("|{0}| >> bezier IK sub controls: {1}".format(
                     _str_func, len(ml_bezierIKSubs)))
-                if self.d_module['mirrorDirection'] == 'Centre':
-                    _bezierSubMirrorAxis = 'translateY,translateZ,rotateY,rotateZ'
-                else:
-                    _bezierSubMirrorAxis = 'translateX,translateY,translateZ'
                 for mSub in ml_bezierIKSubs:
                     mParentMain = mSub.getParent(asMeta=True)
                     _d = MODULECONTROL.register(
                         mSub,
                         addDynParentGroup=False,
                         mirrorSide=self.d_module['mirrorDirection'],
-                        mirrorAxis=_bezierSubMirrorAxis,
+                        mirrorAxis=str_mirrorAxis,
                         makeAimable=False)
                     mSub = _d['mObj']
                     if mc.attributeQuery('radius', node=mSub.mNode, exists=True):

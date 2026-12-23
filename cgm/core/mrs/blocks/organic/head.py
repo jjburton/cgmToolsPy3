@@ -3151,6 +3151,9 @@ def rig_controls(self):
             mRootIKParent = mRootParent
 
         if str_neckIK == 'bezier':
+            # Subs are doCreateAt children of their main (same frame), so both mirror alike.
+            str_mirrorAxis = 'translateX,rotateY,rotateZ'
+
             # ControlIK — segment.py rig_controls (ikSetup bezier) ==========================
             mControlIK = False
             ml_controlsIK = []
@@ -3172,7 +3175,7 @@ def rig_controls(self):
                     mControlIK,
                     addDynParentGroup=True,
                     mirrorSide=self.d_module['mirrorDirection'],
-                    mirrorAxis="translateX,rotateY,rotateZ",
+                    mirrorAxis=str_mirrorAxis,
                     makeAimable=True,
                     **d_controlSpaces)
 
@@ -3195,7 +3198,7 @@ def rig_controls(self):
                     mControlBaseIK,
                     addDynParentGroup=True,
                     mirrorSide=self.d_module['mirrorDirection'],
-                    mirrorAxis="translateX,rotateY,rotateZ",
+                    mirrorAxis=str_mirrorAxis,
                     makeAimable=True,
                     **d_controlSpaces)
 
@@ -3215,7 +3218,7 @@ def rig_controls(self):
                         mHandle,
                         addDynParentGroup=True,
                         mirrorSide=self.d_module['mirrorDirection'],
-                        mirrorAxis="translateX,rotateY,rotateZ",
+                        mirrorAxis=str_mirrorAxis,
                         makeAimable=True,
                         **d_mid)
 
@@ -3240,17 +3243,13 @@ def rig_controls(self):
             if ml_bezierIKSubs:
                 log.debug("|{0}| >> bezier IK sub controls: {1}".format(
                     _str_func, len(ml_bezierIKSubs)))
-                if self.d_module['mirrorDirection'] == 'Centre':
-                    _bezierSubMirrorAxis = 'translateY,translateZ,rotateY,rotateZ'
-                else:
-                    _bezierSubMirrorAxis = 'translateX,translateY,translateZ'
                 for mSub in ml_bezierIKSubs:
                     mParentMain = mSub.getParent(asMeta=True)
                     _d = MODULECONTROL.register(
                         mSub,
                         addDynParentGroup=False,
                         mirrorSide=self.d_module['mirrorDirection'],
-                        mirrorAxis=_bezierSubMirrorAxis,
+                        mirrorAxis=str_mirrorAxis,
                         makeAimable=False)
                     mSub = _d['mObj']
                     if mc.attributeQuery('radius', node=mSub.mNode, exists=True):

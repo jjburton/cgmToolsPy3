@@ -4134,13 +4134,16 @@ def _limb_rig_controls_bezier_segment(
     if d_mid_spaces.get('addSpacePivots'):
         d_mid_spaces.pop('addSpacePivots')
 
+    # Subs are doCreateAt children of their main (same frame), so both mirror alike.
+    str_mirrorAxis = 'translateX,rotateY,rotateZ'
+
     md_registered = {}
     for mMain in ml_mains_unique:
         _d = MODULECONTROL.register(
             mMain,
             addDynParentGroup=True,
             mirrorSide=self.d_module['mirrorDirection'],
-            mirrorAxis='translateX,rotateY,rotateZ',
+            mirrorAxis=str_mirrorAxis,
             makeAimable=True,
             **d_mid_spaces)
         mMain = _d['mObj']
@@ -4158,11 +4161,6 @@ def _limb_rig_controls_bezier_segment(
             mPlug_visSub.p_combinedShortName,
             '{0}.visibility'.format(mMain.masterGroup.mNode))
         ATTR.set_hidden(mMain.mNode, 'radius', True)
-
-    if self.d_module['mirrorDirection'] == 'Centre':
-        _bezierSubMirrorAxis = 'translateY,translateZ,rotateY,rotateZ'
-    else:
-        _bezierSubMirrorAxis = 'translateX,translateY,rotateZ'
 
     for section_idx in sorted(md_mains.keys()):
         if section_idx == -1:
@@ -4182,7 +4180,7 @@ def _limb_rig_controls_bezier_segment(
                 mSub,
                 addDynParentGroup=False,
                 mirrorSide=self.d_module['mirrorDirection'],
-                mirrorAxis=_bezierSubMirrorAxis,
+                mirrorAxis=str_mirrorAxis,
                 makeAimable=False)
             mSub = _d['mObj']
             md_registered[nid] = mSub
