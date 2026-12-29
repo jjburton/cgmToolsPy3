@@ -10867,11 +10867,18 @@ def rig_cleanUp(self):
         mDynGroup.rebuild()
         
         if self.b_scaleSetupDynSpace:
+            # Limb root defaults to its own attachDriver, not the attachPoint driver other blocks use.
             BUILDUTILS.scaleSetup_dynParentDefaultIndex(
-                self, mRoot, mDynGroup, mBlock=mBlock, ml_targetDynParents=ml_targetDynParents)
-        
-        # scaleSetup: orientTo/follow/space from attachPoint; scaleSpace left at 0 unless legacy below
-        if not self.b_scaleSetupDynSpace:
+                self, mRoot, mDynGroup, mBlock=mBlock, mTarget=mAttachDriver)
+            # scaleSpace (only exists when root_dynParentScaleMode is space): parent cog when there is one.
+            BUILDUTILS.scaleSetup_dynParentDefaultIndex(
+                self, mRoot, mDynGroup, mBlock=mBlock,
+                mTarget=self.md_dynTargetsParent.get('cog') or mAttachDriver, attrs=['scaleSpace'])
+            for _a in ['space', 'orientTo', 'follow', 'scaleSpace']:
+                if mRoot.hasAttr(_a):
+                    log.info("|{0}| >> Root default | {1}: {2}".format(
+                        _str_func, _a, ATTR.get_enumValueString(mRoot.mNode, _a)))
+        else:
             if mBlock.root_dynParentScaleMode == 2 and self.str_rigSetup != 'digit':
                 mRoot.scaleSpace = 'puppet'
                 ATTR.set_default(mRoot.mNode, 'scaleSpace', 'puppet')

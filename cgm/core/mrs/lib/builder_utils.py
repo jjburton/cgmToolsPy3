@@ -1430,6 +1430,7 @@ def get_dynParentTargetsDat(self,allParents=True):
                     mParentCog = mi_parentRigNull.rigRoot
                     if 'cog' in mParentCog.p_nameBase:
                         self.ml_dynParentsAbove.append(mParentCog)
+                        self.md_dynTargetsParent['cog'] = mParentCog
                         _cogFound = True
                     
             if not self.md_dynTargetsParent.get('root'):
@@ -1711,19 +1712,33 @@ def scaleSetup_dynParentDefaultIndexFromAttach(self, mDynGroup, mChild=None, mBl
     return _idx
 
 
-def scaleSetup_dynParentDefaultIndex(self, mChild, mDynGroup, idx=1, mBlock=None, ml_targetDynParents=None):
-    """scaleSetup: default dyn parent enum (rigRoot, handle main, …) without reordering the parent list."""
+def scaleSetup_dynParentDefaultIndex(self, mChild, mDynGroup, idx=1, mBlock=None, ml_targetDynParents=None,
+                                     mTarget=None, attrs=None):
+    """scaleSetup: default dyn parent enum (rigRoot, handle main, …) without reordering the parent list.
+    mTarget = default to this dyn parent (found by node) instead of the attachPoint driver.
+    attrs = attrs to set, default the dyn mode's own attrs.
+    """
     if not getattr(self, 'b_scaleSetup', False):
         return
     if not (mChild and mDynGroup):
         return
     if mBlock is None and getattr(self, 'mBlock', None):
         mBlock = self.mBlock
-    idx = scaleSetup_dynParentDefaultIndexFromAttach(
-        self, mDynGroup, mChild=mChild, mBlock=mBlock, fallbackIdx=idx)
+    if mTarget:
+        ml_dynParents = mDynGroup.msgList_get('dynParents', cull=True, asMeta=True) or []
+        idx = _scaleSetup_index_in_dyn_parents(mTarget, ml_dynParents)
+        if idx is None:
+            log.warning("|scaleSetup_dynParentDefaultIndex| >> {0}: target {1} is not in dynParents. Default left unchanged.".format(
+                mChild.p_nameShort, mTarget.p_nameShort))
+            return
+    else:
+        idx = scaleSetup_dynParentDefaultIndexFromAttach(
+            self, mDynGroup, mChild=mChild, mBlock=mBlock, fallbackIdx=idx)
     mDynChild = mDynGroup.getMessageAsMeta('dynChild') or mChild
     _mode = _scaleSetup_dynParentModeInt(mDynGroup, mBlock)
-    if _mode == 2:
+    if attrs:
+        _attrs = attrs
+    elif _mode == 2:
         _attrs = ['orientTo', 'follow']
     else:
         _attrs = cgmRIGMETA.d_DynParentGroupModeAttrs.get(_mode, ['space'])
