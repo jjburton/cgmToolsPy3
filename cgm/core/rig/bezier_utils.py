@@ -278,6 +278,39 @@ def bezier_controls_add(mCurve=None,
             mc.undoInfo(closeChunk=True)
 
 
+def bezier_handles_snap_to_curve(mCurve, ml_anchorControls, ml_subs_per_main=None):
+    """
+    Snap ikBezier mains to their anchor CVs, then forward / back subs to their tangent CVs.
+
+    Moves each control's masterGroup when it has one. Call before anything constrains those groups:
+    limb constrains the elbow subs, so with an authored curve it snaps first and wires with snapHandles=False.
+    """
+    _str_func = 'bezier_handles_snap_to_curve'
+    mBezier, str_shape = bezier_curve_resolve(mCurve)
+    _cv_count = len(mc.ls(str_shape + '.cv[*]', flatten=True) or [])
+
+    for _anchor_num, mMain in enumerate(ml_anchorControls):
+        _bezier_snap_handle_to_cv(mMain, str_shape, _anchor_num * 3)
+    for _anchor_num, mMain in enumerate(ml_anchorControls):
+        ml_subs = ml_subs_per_main[_anchor_num] if ml_subs_per_main else []
+        _cv_index = _anchor_num * 3
+        for mSub in ml_subs or []:
+            _name_mod = None
+            if mc.attributeQuery('cgmNameModifier', node=mSub.mNode, exists=True):
+                _name_mod = ATTR.get(mSub.mNode, 'cgmNameModifier')
+            if _name_mod == 'forward':
+                _tan_cv = _cv_index + 1
+            elif _name_mod == 'back':
+                _tan_cv = _cv_index - 1
+            else:
+                continue
+            if _tan_cv < 0 or _tan_cv >= _cv_count:
+                log.warning('|{0}| >> Skip snap of sub {1} — tangent CV {2} out of range (0..{3}).'.format(
+                    _str_func, mSub.p_nameShort, _tan_cv, _cv_count - 1))
+                continue
+            _bezier_snap_handle_to_cv(mSub, str_shape, _tan_cv)
+
+
 def bezier_controls_wire_from_handles(mCurve=None,
                                       ml_anchorControls=None,
                                       ml_subs_per_main=None,
@@ -332,26 +365,7 @@ def bezier_controls_wire_from_handles(mCurve=None,
     l_sub_wire = []
 
     if snapHandles:
-        for _anchor_num, mMain in enumerate(ml_anchorControls):
-            _bezier_snap_handle_to_cv(mMain, str_shape, _anchor_num * 3)
-        for _anchor_num, mMain in enumerate(ml_anchorControls):
-            ml_subs = ml_subs_per_main[_anchor_num] if ml_subs_per_main else []
-            _cv_index = _anchor_num * 3
-            for mSub in ml_subs or []:
-                _name_mod = None
-                if mc.attributeQuery('cgmNameModifier', node=mSub.mNode, exists=True):
-                    _name_mod = ATTR.get(mSub.mNode, 'cgmNameModifier')
-                if _name_mod == 'forward':
-                    _tan_cv = _cv_index + 1
-                elif _name_mod == 'back':
-                    _tan_cv = _cv_index - 1
-                else:
-                    continue
-                if _tan_cv < 0 or _tan_cv >= _cv_count:
-                    log.warning('|{0}| >> Skip snap of sub {1} — tangent CV {2} out of range (0..{3}).'.format(
-                        _str_func, mSub.p_nameShort, _tan_cv, _cv_count - 1))
-                    continue
-                _bezier_snap_handle_to_cv(mSub, str_shape, _tan_cv)
+        bezier_handles_snap_to_curve(mBezier, ml_anchorControls, ml_subs_per_main)
 
     for _anchor_num, mMain in enumerate(ml_anchorControls):
         _cv_index = _anchor_num * 3

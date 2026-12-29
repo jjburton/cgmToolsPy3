@@ -442,12 +442,12 @@ def block_bezier_anchor_mode(mBlock):
         _mode = mBlock.getEnumValueString(_attr)
         if _mode == 'prerig':
             # prerig: the curve is authored at prerig and passed as useBezierCurve
-            # (Head neckIK=bezier / Segment ikSetup=bezier only).
+            # (Head neckIK=bezier / Segment ikSetup=bezier / Limb segmentType=bezier only).
             # bezier_spline has no 'prerig' anchor mode — uniform is only used if no curve is passed.
             if not block_bezier_prerig_curve_active(mBlock):
                 log.warning(cgmGEN.logString_msg(
                     'block_bezier_anchor_mode',
-                    '{0} | ikSplineBezierMode prerig needs Head neckIK=bezier or Segment ikSetup=bezier — using uniform'.format(
+                    '{0} | ikSplineBezierMode prerig needs Head neckIK=bezier, Segment ikSetup=bezier or Limb segmentType=bezier — using uniform'.format(
                         mBlock.p_nameShort)))
             return 'uniform'
         if _mode:
@@ -460,12 +460,18 @@ def block_bezier_prerig_curve_active(mBlock):
     Prerig-authored bezier gate. True only for:
       - Head: neckBuild + neckIK=bezier + ikSplineBezierMode=prerig
       - Segment: ikSetup=bezier + ikSplineBezierMode=prerig
+      - Limb: segmentType=bezier + ikSplineBezierMode=prerig (one curve per roll section, any ikSetup)
     Anything else builds as before.
     """
     if not mBlock:
         return False
     if not mBlock.hasAttr('ikSplineBezierMode'):
         return False
+    if mBlock.getMayaAttr('blockType') == 'limb':
+        # Ahead of the Segment clause: Limb has no neckIK either, and its ikSetup does not drive the bezier.
+        if not mBlock.hasAttr('segmentType') or mBlock.getEnumValueString('segmentType') != 'bezier':
+            return False
+        return mBlock.getEnumValueString('ikSplineBezierMode') == 'prerig'
     if not mBlock.hasAttr('neckIK'):
         # Segment (no neck attrs): module ikSetup drives the bezier.
         if not mBlock.hasAttr('ikSetup') or not mBlock.ikSetup:
@@ -483,28 +489,35 @@ def block_bezier_prerig_curve_active(mBlock):
     return mBlock.getEnumValueString('ikSplineBezierMode') == 'prerig'
 
 
-def block_bezier_prerig_curve(mBlock):
-    """Prerig-authored bezierCurve (prerigNull.bezierPrerigCurve) or None."""
+def block_bezier_prerig_curve(mBlock, section=None):
+    """
+    Prerig-authored bezierCurve (prerigNull.bezierPrerigCurve) or None.
+    section: Limb roll section as a prerigHandles index (prerigNull.sectionBezierCurve_{section}).
+    """
     mPrerigNull = mBlock.getMessageAsMeta('prerigNull') if mBlock else None
     if not mPrerigNull:
         return None
+    if section is not None:
+        return mPrerigNull.getMessageAsMeta('sectionBezierCurve_{0}'.format(section))
     return mPrerigNull.getMessageAsMeta('bezierPrerigCurve')
 
 
-def bezier_prerig_curve_copy_for_rig(mBlock, str_baseName, int_anchor_count):
+def bezier_prerig_curve_copy_for_rig(mBlock, str_baseName, int_anchor_count, section=None):
     """
     Static rig copy of the prerig bezier (world CV positions) for IK.bezier_spline useBezierCurve.
 
     The rig never references prerig nodes directly — block state changes would break it.
     Raises when the prerig curve is missing or its anchor count no longer matches the bezier mains
     (e.g. ikMidControlNum changed without a prerig rebuild).
+    section: Limb roll section as a prerigHandles index — not the rig section index.
     """
     _str_func = 'bezier_prerig_curve_copy_for_rig'
-    mPrerigCurve = block_bezier_prerig_curve(mBlock)
+    mPrerigCurve = block_bezier_prerig_curve(mBlock, section)
+    str_fix = 'rebuild prerig' if section is None else 'section {0}: run Create Joint Helpers'.format(section)
     if not mPrerigCurve:
         raise ValueError(
-            '{0} | {1} ikSplineBezierMode=prerig but no prerig bezier curve — rebuild prerig.'.format(
-                _str_func, mBlock.p_nameShort))
+            '{0} | {1} ikSplineBezierMode=prerig but no prerig bezier curve — {2}.'.format(
+                _str_func, mBlock.p_nameShort, str_fix))
 
     # Skip the cluster deformer's intermediate (orig) shape — we want the deformed CVs.
     l_shapes = [_s for _s in (mPrerigCurve.getShapes(asMeta=False) or [])
@@ -521,8 +534,8 @@ def bezier_prerig_curve_copy_for_rig(mBlock, str_baseName, int_anchor_count):
     int_expected = (3 * (int_anchor_count - 1)) + 1
     if int_cvs != int_expected:
         raise ValueError(
-            '{0} | prerig bezier has {1} CVs, bezier mains need {2} ({3} anchors) — rebuild prerig.'.format(
-                _str_func, int_cvs, int_expected, int_anchor_count))
+            '{0} | prerig bezier has {1} CVs, bezier mains need {2} ({3} anchors) — {4}.'.format(
+                _str_func, int_cvs, int_expected, int_anchor_count, str_fix))
 
     l_cvs = [mc.xform('{0}.cv[{1}]'.format(str_shape, _i), q=True, ws=True, t=True)
              for _i in range(int_cvs)]
@@ -533,11 +546,14 @@ def bezier_prerig_curve_copy_for_rig(mBlock, str_baseName, int_anchor_count):
     mBezierCurve.addAttr('cgmType', 'bezierIKCurve', attrType='string', lock=True)
     mBezierCurve.doName()
     log.info(cgmGEN.logString_msg(
-        _str_func, 'from prerig {0} | cvs={1}'.format(mPrerigCurve.p_nameShort, int_cvs)))
+        _str_func, 'from prerig {0} | {1}cvs={2}'.format(
+            mPrerigCurve.p_nameShort,
+            '' if section is None else 'section={0} '.format(section),
+            int_cvs)))
     return mBezierCurve
 
 
-# Prerig-authored bezier build (Head / Segment, block_bezier_prerig_curve_active only) ==============
+# Prerig-authored bezier build (Head / Segment / Limb, block_bezier_prerig_curve_active only) ==============
 def prerig_parent_world_space(mObj, mParent):
     """
     Parent a world-space-deformed curve (decomposeMatrix CVs / linearTrack clusters) under mParent
@@ -590,7 +606,7 @@ def prerig_attach_to_curve_fraction(mHandle, mCrv, parentTo=None, fraction=0.0, 
     mc.pointConstraint(mTrackLoc.mNode, mTrackGroup.mNode, maintainOffset=False)
 
 
-def prerig_bezier_curve_build(mBlock, ml_anchors, f_size):
+def prerig_bezier_curve_build(mBlock, ml_anchors, f_size, section=None, mParent=None, pickwalk=True):
     """
     Prerig-authored bezier (block_bezier_prerig_curve_active only).
 
@@ -598,18 +614,26 @@ def prerig_bezier_curve_build(mBlock, ml_anchors, f_size):
     In/out tangent handles are children of their anchor. create_jointHelpers rides joint helpers on
     this curve unless joint count matches handle count, in which case they follow their prerig handles; RIGFRAME.bezier copies it as the IK curve (bezier_prerig_curve_copy_for_rig).
     Stores prerigNull.bezierPrerigCurve + msgList bezierPrerigHandles.
+
+    section: Limb roll section as a prerigHandles index. Stores sectionBezierCurve_{section} + msgList
+        sectionBezierHandles_{section} instead — interior anchors first, then tangents in curve order.
+        The end anchors are frames the artist does not edit, so they are left out.
+    mParent: parent for the curve and tangent lines (default prerigNull).
+    pickwalk: False when the caller walks the drivers itself (end anchors that are not controls).
     """
     import cgm.core.mrs.lib.blockShapes_utils as BLOCKSHAPES
 
     _str_func = 'prerig_bezier_curve_build'
     mPrerigNull = mBlock.prerigNull
+    mParent = mParent or mPrerigNull
+    str_base = mBlock.cgmName if section is None else '{0}_section_{1}'.format(mBlock.cgmName, section)
 
     l_cvs = CURVES.bezier_cvs_from_anchors([mObj.p_position for mObj in ml_anchors])
 
     mCurve = cgmMeta.asMeta(
-        CURVES.create_bezier_nurbs_curve('{0}_prerigBezier_crv'.format(mBlock.cgmName), l_cvs),
+        CURVES.create_bezier_nurbs_curve('{0}_prerigBezier_crv'.format(str_base), l_cvs),
         'cgmObject', setClass=True)
-    prerig_parent_world_space(mCurve, mPrerigNull)
+    prerig_parent_world_space(mCurve, mParent)
     mCurve.overrideEnabled = 1
     mCurve.overrideDisplayType = 2  # reference — visible, not selectable (edit via handles)
 
@@ -646,7 +670,7 @@ def prerig_bezier_curve_build(mBlock, ml_anchors, f_size):
                 [mAnchor.mNode, mTangent.mNode], 'linearTrack',
                 baseName='{0}_{1}_bezierPrerigTrack'.format(mAnchor.p_nameBase, str_dir))
             mTrackCrv = cgmMeta.asMeta(trackcrv)
-            prerig_parent_world_space(mTrackCrv, mPrerigNull)
+            prerig_parent_world_space(mTrackCrv, mParent)
             BLOCKSHAPES.color(mBlock, mTrackCrv.mNode, controlType='aux')
             for mShape in mTrackCrv.getShapes(asMeta=True):
                 mShape.overrideEnabled = 1
@@ -656,19 +680,26 @@ def prerig_bezier_curve_build(mBlock, ml_anchors, f_size):
     str_shape = mCurve.getShapes(asMeta=False)[0]
     for i, mDriver in enumerate(ml_drivers):
         mDecomp = cgmMeta.cgmNode(nodeType='decomposeMatrix')
-        mDecomp.rename('{0}_bezierCv_{1}_decomp'.format(mBlock.cgmName, i))
+        mDecomp.rename('{0}_bezierCv_{1}_decomp'.format(str_base, i))
         mc.connectAttr('{0}.worldMatrix[0]'.format(mDriver.mNode),
                        '{0}.inputMatrix'.format(mDecomp.mNode))
         mc.connectAttr('{0}.outputTranslate'.format(mDecomp.mNode),
                        '{0}.controlPoints[{1}]'.format(str_shape, i))
 
-    mPrerigNull.connectChildNode(mCurve.mNode, 'bezierPrerigCurve')
-    mPrerigNull.msgList_connect('bezierPrerigHandles', ml_tangents)
+    if section is None:
+        mPrerigNull.connectChildNode(mCurve.mNode, 'bezierPrerigCurve')
+        mPrerigNull.msgList_connect('bezierPrerigHandles', ml_tangents)
+    else:
+        mPrerigNull.connectChildNode(mCurve.mNode, 'sectionBezierCurve_{0}'.format(section))
+        # Anchors before tangents: blockDat load / mirror set handles in this order and tangents are their children.
+        mPrerigNull.msgList_connect(
+            'sectionBezierHandles_{0}'.format(section), list(ml_anchors[1:-1]) + ml_tangents)
 
     # Pickwalk in curve order — same as rig bezier_ik_pickwalk_controls:
     # base, base_out, mid_in, mid, mid_out, …, end_in, end. Call after the block's prerig / ikHelpers
     # chains so the anchors' controller parents follow the bezier order in this mode.
-    mBlock.UTILS.controller_walkChain(mBlock, ml_drivers, 'prerig')
+    if pickwalk:
+        mBlock.UTILS.controller_walkChain(mBlock, ml_drivers, 'prerig')
     log.info(cgmGEN.logString_msg(
         _str_func, 'anchors={0} tangents={1} cvs={2}'.format(
             len(ml_anchors), len(ml_tangents), len(l_cvs))))

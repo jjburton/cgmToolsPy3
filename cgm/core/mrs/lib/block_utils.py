@@ -6825,6 +6825,10 @@ def controls_get(self,define = False, form = False, prerig= False, asDict =False
             if mPrerigNull:
                 for mObj in (mPrerigNull.msgList_get('bezierPrerigHandles') or []):
                     addMObj(mObj,'prerig')
+                # Limb: one list per roll section, mid handle ahead of the tangents parented to it.
+                for i in mPrerigNull.getSequentialAttrDict('sectionBezierGrp'):
+                    for mObj in (mPrerigNull.msgList_get('sectionBezierHandles_{0}'.format(i)) or []):
+                        addMObj(mObj,'prerig')
 
         if asDict:
             return md_controls

@@ -2860,6 +2860,260 @@ def prerig(self):
         
     except Exception as err:cgmGEN.cgmExceptCB(Exception,err,localDat=vars())        
     
+# Prerig-authored section bezier (segmentType=bezier + ikSplineBezierMode=prerig) ==============================
+def _limb_prerig_bezier_sections(mBlock):
+    """
+    Roll sections that own a prerig-authored bezier. Empty when the mode is off.
+    Single source for section eligibility, anchor count and the prerig -> rig section index.
+
+    :returns: list of dicts, in order down the limb
+        prerigIdx - start handle index in prerigHandles (rollHelpers_{i}, sectionBezier*_{i})
+        rigIdx - rig section index (md_roll, handleJoints, segJoints_{i})
+        rolls - roll joint count
+        anchors - bezier mains: start, optional mid, end
+        hasMid - section gets a mid handle (rig builds controlSegMidIK_{rigIdx})
+    """
+    if not BEZIERIKBLOCK.block_bezier_prerig_curve_active(mBlock):
+        return []
+    # A lever base (dag or joint) takes prerig handle 0 and has no rollCount entry; the rig drops it from its sections.
+    int_lever = 1 if mBlock.addLeverBase else 0
+    int_handles = len(mBlock.msgList_get('prerigHandles') or [])
+    b_mid = bool(mBlock.segmentMidIKControl)
+    l_res = []
+    for i, int_rolls in enumerate(mBlock.datList_get('rollCount') or []):
+        int_prerig = i + int_lever
+        if not int_rolls or int_prerig + 1 >= int_handles:
+            continue
+        l_res.append({'prerigIdx': int_prerig,
+                      'rigIdx': i,
+                      'rolls': int_rolls,
+                      'anchors': 3 if b_mid else 2,
+                      'hasMid': b_mid})
+    return l_res
+
+
+def _limb_prerig_bezier_section_get(mBlock, section_idx):
+    """_limb_prerig_bezier_sections entry for a rig section index, or None when that section has no authored curve."""
+    for d_section in _limb_prerig_bezier_sections(mBlock):
+        if d_section['rigIdx'] == section_idx:
+            return d_section
+    return None
+
+
+def _limb_prerig_bezier_precheck_errors(mBlock):
+    """One message per section whose authored curve is missing or no longer fits the block settings."""
+    ml_handles = mBlock.msgList_get('prerigHandles')
+    l_errors = []
+    for d_section in _limb_prerig_bezier_sections(mBlock):
+        i = d_section['prerigIdx']
+        str_section = 'section {0} ({1} to {2})'.format(
+            i, ml_handles[i].p_nameBase, ml_handles[i + 1].p_nameBase)
+        mCurve = BEZIERIKBLOCK.block_bezier_prerig_curve(mBlock, i)
+        if not mCurve:
+            l_errors.append(
+                'ikSplineBezierMode prerig | {0} has no prerig bezier curve | Run Create Joint Helpers.'.format(
+                    str_section))
+            continue
+        _mCurve, str_shape = RIGBEZIER.bezier_curve_resolve(mCurve, require_bezier_ik=False)
+        int_cvs = len(mc.ls('{0}.cv[*]'.format(str_shape), flatten=True) or [])
+        int_expected = (3 * (d_section['anchors'] - 1)) + 1
+        if int_cvs != int_expected:
+            l_errors.append(
+                'ikSplineBezierMode prerig | {0} curve has {1} CVs, settings need {2} (segmentMidIKControl changed?) | '
+                'Run Create Joint Helpers. It rebuilds this section straight.'.format(
+                    str_section, int_cvs, int_expected))
+    return l_errors
+
+
+def _limb_prerig_bezier_section_sizes(self, mStartHelper, mEndHelper):
+    """
+    Mid and tangent handle sizes for one roll section, from the form loft curves nearest its two ends.
+
+    Not tied to the jointRadius attr: that is a block setting, not a measure of the shaped form.
+
+    :returns: mid size, tangent size (overall width of each shape)
+    """
+    ml_formHandles = [mObj for mObj in self.msgList_get('formHandles') or [] if mObj.getMessage('loftCurve')]
+    l_radii = []
+    for mHelper in [mStartHelper, mEndHelper] if ml_formHandles else []:
+        mNearest = min(ml_formHandles, key=lambda mObj: DIST.get_distance_between_points(
+            mObj.p_position, mHelper.p_position))
+        f_radius = self.atUtils('jointRadius_fromShape', mNearest.getMessageAsMeta('loftCurve'))
+        if f_radius:
+            l_radii.append(f_radius)
+    f_section = sum(l_radii) / len(l_radii) if l_radii else self.atUtils('jointRadius_fromFormSections')
+    # f_section is .1 of the form width, so mid is about 25% of that width and tangents about 15%.
+    return f_section * 2.5, f_section * 1.5
+
+
+def _limb_prerig_bezier_section_anchors(
+        self, mSectionGrp, d_section, mHandle, mStartHelper, mEndHelper, mEndHandle, f_midSize):
+    """
+    Bezier anchors for one roll section: start frame, optional mid handle, end frame.
+
+    Frames follow the main joint helpers (the skeleton is built from those, and they can be moved off their
+    prerig handles) and aim down the bone. Safe to re-run: existing nodes are kept and re-targeted to new helpers.
+    """
+    str_section = str(d_section['prerigIdx'])
+    # message on the section group: (cgmTypeModifier, name source, point targets, aim target, aim axis)
+    l_frames = [('startFrame', 'bezierStart', mHandle, [mStartHelper], mEndHelper, [0, 0, 1])]
+    if d_section['hasMid']:
+        l_frames.append(('midGroup', 'bezierMid', mHandle, [mStartHelper, mEndHelper], mEndHelper, [0, 0, 1]))
+    l_frames.append(('endFrame', 'bezierEnd', mEndHandle, [mEndHelper], mStartHelper, [0, 0, -1]))
+
+    ml_anchors = []
+    for str_msg, str_modifier, mNameSource, ml_points, mAim, v_aim in l_frames:
+        mFrame = mSectionGrp.getMessageAsMeta(str_msg)
+        if not mFrame:
+            mFrame = mSectionGrp.doCreateAt('null', setClass='cgmObject')
+            # Name from the prerig handle, not the joint helper: helpers are replaced on every re-run.
+            mFrame.doCopyNameTagsFromObject(mNameSource.mNode, ignore=['cgmType', 'cgmTypeModifier'])
+            mFrame.doStore('cgmTypeModifier', str_modifier)
+            mFrame.doStore('cgmType', 'bezierFrame')
+            mFrame.doName()
+            mFrame.p_parent = mSectionGrp
+            mSectionGrp.connectChildNode(mFrame.mNode, str_msg)
+        for mConst in mFrame.getConstraintsTo(asMeta=True):
+            mConst.delete()
+        mc.pointConstraint([mObj.mNode for mObj in ml_points], mFrame.mNode, maintainOffset=False)
+        mc.aimConstraint(mAim.mNode, mFrame.mNode, maintainOffset=False,
+                         aimVector=v_aim, upVector=[0, 1, 0],
+                         worldUpObject=self.orientHelper.mNode,
+                         worldUpType='objectrotation', worldUpVector=[0, 1, 0])
+
+        if str_msg != 'midGroup':
+            ml_anchors.append(mFrame)
+            continue
+
+        mMid = mSectionGrp.getMessageAsMeta('midHandle')
+        if not mMid:
+            mMid = cgmMeta.validateObjArg(
+                CURVES.create_fromName('locatorForm', size=f_midSize), 'cgmObject', setClass=True)
+            BLOCKSHAPES.color(self, mMid.mNode, controlType='sub')
+            mMid.doCopyNameTagsFromObject(
+                mNameSource.mNode, ignore=['cgmType', 'cgmTypeModifier', 'cgmNameModifier'])
+            mMid.doStore('cgmNameModifier', 'segMid_{0}'.format(str_section))
+            mMid.doStore('cgmType', 'preHandle')
+            mMid.doName()
+            mMid.p_parent = mFrame
+            mMid.resetAttrs(['tx', 'ty', 'tz', 'rx', 'ry', 'rz'])
+            mSectionGrp.connectChildNode(mMid.mNode, 'midHandle')
+        ml_anchors.append(mMid)
+    return ml_anchors
+
+
+def _limb_prerig_bezier_section_delete(mPrerigNull, section):
+    """
+    Delete one section's bezier and everything that hangs off it.
+    Controllers, motionPath and decomposeMatrix nodes are not in the DAG, so they are removed by name
+    rather than left to Maya's clean up of unused nodes.
+    """
+    l_nodes = []
+    for mObj in mPrerigNull.msgList_get('sectionBezierHandles_{0}'.format(section)) or []:
+        l_nodes.extend(mObj.getMessage('mController') or [])
+    mCurve = mPrerigNull.getMessageAsMeta('sectionBezierCurve_{0}'.format(section))
+    if mCurve:
+        l_nodes.extend(_limb_prerig_bezier_curve_nodes(mCurve, ['motionPath', 'decomposeMatrix']))
+    l_nodes.extend(mPrerigNull.getMessage('sectionBezierGrp_{0}'.format(section)) or [])
+    for str_node in l_nodes:
+        if mc.objExists(str_node):
+            mc.delete(str_node)
+    mPrerigNull.msgList_purge('sectionBezierHandles_{0}'.format(section))
+
+
+def _limb_prerig_bezier_curve_nodes(mCurve, l_types):
+    """Nodes of the given types wired directly to a curve's shape (motionPath riders, decomposeMatrix CV drivers)."""
+    str_shape = mCurve.getShapes(asMeta=False)[0]
+    l_res = []
+    for str_type in l_types:
+        l_res.extend(mc.listConnections(str_shape, type=str_type) or [])
+    return LISTS.get_noDuplicates(l_res)
+
+
+def _limb_prerig_bezier_sections_verify(self, ml_handles, ml_mainHelpers):
+    """
+    Make the section beziers match the block settings. Call once the main joint helpers exist, before the rolls.
+
+    - same anchor count: authored shape kept, frames re-targeted to the new main helpers
+    - missing or different anchor count: rebuilt straight
+    - no longer eligible: deleted
+
+    :returns: dict of prerig section index -> bezier curve meta
+    """
+    _str_func = '_limb_prerig_bezier_sections_verify'
+    mPrerigNull = self.prerigNull
+    l_sections = _limb_prerig_bezier_sections(self)
+    l_eligible = [d['prerigIdx'] for d in l_sections]
+
+    b_rewalk = False
+    for i in mPrerigNull.getSequentialAttrDict('sectionBezierGrp'):
+        if i not in l_eligible and mPrerigNull.getMessage('sectionBezierGrp_{0}'.format(i)):
+            _limb_prerig_bezier_section_delete(mPrerigNull, i)
+            log.info(cgmGEN.logString_msg(_str_func, 'section {0} | deleted | no longer eligible'.format(i)))
+            b_rewalk = True
+
+    md_curves = {}
+    for d_section in l_sections:
+        i = d_section['prerigIdx']
+        mSectionGrp = mPrerigNull.getMessageAsMeta('sectionBezierGrp_{0}'.format(i))
+        mCurve = BEZIERIKBLOCK.block_bezier_prerig_curve(self, i)
+        # One tangent at each end, two at a mid, plus the mid itself.
+        int_expected = 5 if d_section['hasMid'] else 2
+        int_found = len(mPrerigNull.msgList_get('sectionBezierHandles_{0}'.format(i)) or [])
+        b_keep = bool(mSectionGrp and mCurve and int_found == int_expected
+                      and mSectionGrp.getMessage('startFrame') and mSectionGrp.getMessage('endFrame'))
+
+        if not b_keep:
+            if mSectionGrp:
+                str_reason = 'curve or frame missing'
+                if int_found != int_expected:
+                    str_reason = 'handles {0} != expected {1}'.format(int_found, int_expected)
+                log.warning(cgmGEN.logString_msg(
+                    _str_func, 'section {0} | {1} | rebuilding straight'.format(i, str_reason)))
+            _limb_prerig_bezier_section_delete(mPrerigNull, i)
+            mSectionGrp = mPrerigNull.doCreateAt('null', setClass='cgmObject')
+            mSectionGrp.rename('{0}_sectionBezier_{1}_grp'.format(self.cgmName, i))
+            mSectionGrp.p_parent = mPrerigNull
+            mPrerigNull.connectChildNode(mSectionGrp.mNode, 'sectionBezierGrp_{0}'.format(i))
+
+        f_midSize, f_tangentSize = _limb_prerig_bezier_section_sizes(self, ml_mainHelpers[i], ml_mainHelpers[i + 1])
+        ml_anchors = _limb_prerig_bezier_section_anchors(
+            self, mSectionGrp, d_section, ml_handles[i], ml_mainHelpers[i], ml_mainHelpers[i + 1], ml_handles[i + 1],
+            f_midSize)
+
+        if b_keep:
+            # Riders of the deleted roll helpers — the curve outlives them.
+            l_riders = _limb_prerig_bezier_curve_nodes(mCurve, ['motionPath'])
+            if l_riders:
+                mc.delete(l_riders)
+            log.info(cgmGEN.logString_msg(_str_func, 'section {0} | kept | frames re-targeted'.format(i)))
+        else:
+            # The shared build makes tangents 5x f_size (Segment / Head pass jointRadius).
+            mCurve = BEZIERIKBLOCK.prerig_bezier_curve_build(
+                self, ml_anchors, f_tangentSize / 5.0, section=i, mParent=mSectionGrp, pickwalk=False)
+            b_rewalk = True
+            log.info(cgmGEN.logString_msg(
+                _str_func, 'section {0} | built | anchors={1} rolls={2} | size mid={3:.4f} tangent={4:.4f} jointRadius={5:.4f}'.format(
+                    i, len(ml_anchors), d_section['rolls'], f_midSize, f_tangentSize, self.jointRadius)))
+        md_curves[i] = mCurve
+
+    if b_rewalk:
+        # Curve order down the limb: handle, out, mid in, mid, mid out, in, next handle...
+        # The frames are not controls, so the prerig handles stand in for the end anchors.
+        d_hasMid = {d['prerigIdx']: d['hasMid'] for d in l_sections}
+        ml_walk = []
+        for i, mHandle in enumerate(ml_handles):
+            ml_walk.append(mHandle)
+            if i not in d_hasMid:
+                continue
+            ml_section = mPrerigNull.msgList_get('sectionBezierHandles_{0}'.format(i))
+            if d_hasMid[i]:
+                ml_section.insert(2, ml_section.pop(0))
+            ml_walk.extend(ml_section)
+        self.UTILS.controller_walkChain(self, ml_walk, 'prerig')
+    return md_curves
+
+
 def create_jointHelpers(self, force = True):
     #>>Joint placers ================================================================================    
     _str_func = 'create_jointHelpers'
@@ -2976,6 +3230,9 @@ def create_jointHelpers(self, force = True):
         
     
     
+    #Section beziers (segmentType=bezier + ikSplineBezierMode=prerig). Empty dict otherwise.
+    md_bezierCurves = _limb_prerig_bezier_sections_verify(self, ml_handles, ml_mainHelpers)
+    
     #Let's do the meat ========================================================================
     if self.addLeverBase:
         ml_jointHelpers.append(ml_mainHelpers[0])
@@ -3031,8 +3288,11 @@ def create_jointHelpers(self, force = True):
         
             mGroup = mJointHelper.doGroup(True,True,asMeta=True,typeModifier = 'track',setClass='cgmObject')
             
-            res_attach = RIGCONSTRAINT.attach_toShape(mGroup.mNode,mTrackCrv.mNode,'conPoint')
-            TRANS.parent_set(res_attach[0],mGroupNoTrans.mNode)
+            if md_bezierCurves.get(i):
+                BEZIERIKBLOCK.prerig_attach_to_curve_fraction(mJointHelper, md_bezierCurves[i], mGroupNoTrans, pct)
+            else:
+                res_attach = RIGCONSTRAINT.attach_toShape(mGroup.mNode,mTrackCrv.mNode,'conPoint')
+                TRANS.parent_set(res_attach[0],mGroupNoTrans.mNode)
         
 
             ml_jointHelpers.append(mJointHelper)
@@ -3064,7 +3324,7 @@ def create_jointHelpers(self, force = True):
                                      md_helperRolls[mHelperSet[0]][ii+1].p_position,
                                      aimAxis='z+',mode = 'vector',vectorUp=_upVector)
                     
-                if _targetCurve:
+                if _targetCurve and not md_bezierCurves.get(i):#...authored curve places the rolls, not the old helpers
                     mJointHelper.p_position = DIST.get_closest_point(mJointHelper.mNode,_targetCurve,)[0]                
     
     
@@ -3173,6 +3433,11 @@ def create_jointHelpers(self, force = True):
     
 def prerigDelete(self):
     log.info('prerigDelete...')
+    mPrerigNull = self.getMessageAsMeta('prerigNull')
+    if mPrerigNull:
+        for i in mPrerigNull.getSequentialAttrDict('sectionBezierGrp'):
+            _limb_prerig_bezier_section_delete(mPrerigNull, i)
+    
     if self.getMessage('formLoftMesh'):
         mFormLoft = self.getMessage('formLoftMesh',asMeta=True)[0]
         for s in mFormLoft.getShapes(asMeta=True):
@@ -4378,14 +4643,69 @@ def _limb_bezier_main_forward_driver(
     return mMain
 
 
+def _limb_bezier_authored_sub_targets(ml_mains, ml_subs_per_main, l_authoredCVs):
+    """List of (main, sub, authored CV position) for every tangent sub in one section."""
+    l_res = []
+    for i, mMain in enumerate(ml_mains):
+        ml_back, ml_fwd = BEZIERIKBLOCK.bezier_ik_subs_split_by_modifier(ml_subs_per_main[i])
+        for ml_subs, int_cv in ((ml_back, i * 3 - 1), (ml_fwd, i * 3 + 1)):
+            if 0 <= int_cv < len(l_authoredCVs):
+                l_res.extend([(mMain, mSub, l_authoredCVs[int_cv]) for mSub in ml_subs])
+    return l_res
+
+
+def _limb_bezier_section_mid_top(mControlMid):
+    """Node directly under the mid's masterGroup on the way down to the control (normally its dynParentGroup)."""
+    str_master = mControlMid.masterGroup.mNode
+    mTop = mControlMid
+    mParent = mTop.getParent(asMeta=True)
+    while mParent and mParent.mNode != str_master:
+        mTop = mParent
+        mParent = mTop.getParent(asMeta=True)
+    return mTop
+
+
+def _limb_bezier_section_mid_hold(section_idx, d_rest):
+    """
+    Put an authored mid back after its follow setup.
+
+    ribbonLive and the tracks only know the section ends, so they pull masterGroup onto their own line.
+    masterGroup stays driven; the authored offset goes on one group below it.
+    d_rest: from _limb_rig_segments_bezier_section_mid. mControlMid, ml_midSubs, v_authored (mid CV), and
+    mTop, v_pos, v_orient, l_positions (mid then subs) recorded before the setup.
+    """
+    _str_func = '_limb_rig_segments_bezier_section_mid'#...reports for that step
+    mControlMid = d_rest['mControlMid']
+    ml_midSubs = d_rest['ml_midSubs']
+    # The subs hang off the mid, so they show a rotation the mid's own position would hide.
+    f_moved = max([
+        DIST.get_distance_between_points(v_rest, mObj.p_position)
+        for v_rest, mObj in zip(d_rest['l_positions'], [mControlMid] + ml_midSubs)])
+    if f_moved > .001:
+        mHold = d_rest.get('mHold')
+        if not mHold:
+            mHold = d_rest['mTop'].doGroup(
+                True, True, asMeta=True, typeModifier='bezierHold', setClass='cgmObject')
+            d_rest['mHold'] = mHold
+        mHold.p_position = d_rest['v_pos']
+        mHold.p_orient = d_rest['v_orient']
+        log.info(cgmGEN.logString_msg(
+            _str_func, 'section {0} | follow setup moved the mid {1:.4f} | offset held on {2}'.format(
+                section_idx, f_moved, mHold.p_nameShort)))
+
+
 def _limb_rig_segments_bezier_section_mid(
         self, section_idx, mRigNull, mBlock, ml_handleJoints, mRoot,
-        ml_mains, md_subs):
+        ml_mains, md_subs, l_authoredCVs=None):
     """
     segmentMidIKSetup after CV wire.
     prntConstraint: start main forward + end main back subs drive mid masterGroup.
     linearTrack / cubicTrack: track on span curve; masterGroup orients to section start-handle forward sub.
     ribbon / ribbonLive: ribbon skinned to joints under the span drivers; drivers still scale masterGroup.
+    l_authoredCVs: prerig-authored CV positions.
+
+    :returns: d_rest for _limb_bezier_section_mid_hold when l_authoredCVs is set and a setup was built,
+        else None. The caller holds the mid on its CV after followRoot.
     """
     _str_func = '_limb_rig_segments_bezier_section_mid'
     md_mains_by_section = getattr(self, 'md_bezierSegMainsBySection', None) or {}
@@ -4411,6 +4731,18 @@ def _limb_rig_segments_bezier_section_mid(
             section_idx, _str_midSetup,
             m_fwd.p_nameShort, m_back.p_nameShort)))
 
+    d_rest = None
+    if l_authoredCVs:
+        ml_midSubs = list((md_subs or {}).get(_limb_bezier_main_slot_key(mControlMid, ml_mains), []))
+        mTop = _limb_bezier_section_mid_top(mControlMid)
+        d_rest = {'mControlMid': mControlMid,
+                  'ml_midSubs': ml_midSubs,
+                  'v_authored': l_authoredCVs[3],
+                  'mTop': mTop,
+                  'v_pos': mTop.p_position,
+                  'v_orient': mTop.p_orient,
+                  'l_positions': [mObj.p_position for mObj in [mControlMid] + ml_midSubs]}
+
     if _str_midSetup == 'prntConstraint':
         mDriver = mControlMid.doCreateAt('joint', setClass='cgmObject')
         mDriver.rename('{0}_mainDriver'.format(mControlMid.p_nameBase))
@@ -4420,7 +4752,7 @@ def _limb_rig_segments_bezier_section_mid(
             [mObj.mNode for mObj in ml_drivers],
             mControlMid.masterGroup.mNode,
             maintainOffset=True)
-        return
+        return d_rest
 
     ml_segHandles = ml_drivers
     if _str_midSetup in ['ribbon', 'ribbonLive']:
@@ -4453,6 +4785,7 @@ def _limb_rig_segments_bezier_section_mid(
             [mObj.mNode for mObj in ml_drivers],
             mControlMid.masterGroup.mNode,
             maintainOffset=True)
+    return d_rest
 
 
 def _limb_rig_segments_bezier_shoulder_stable(
@@ -4634,10 +4967,13 @@ def _limb_bezier_drive_subs_from_seg_handle(ml_subs, mSegHandle):
 
 def _limb_rig_segments_bezier_section_seg_aims(
         self, section_idx, mRigNull, ml_handleJoints, ml_blendJoints, ml_mains,
-        md_subs):
+        md_subs, mAuthoredCurve=None, ml_subs_per_main=None):
     """
     Per-section segment aim drivers at interior mains (elbow): curveSeg_{section}
     on the main handle, orient on segHandle DAG, subs parented to segHandle.
+
+    mAuthoredCurve: the setup turns the main to half its bend, which swings the subs under it. With an
+    authored curve the subs are put back on their CVs before their constraints record an offset.
     """
     _str_func = '_limb_rig_segments_bezier_section_seg_aims'
     if not ml_mains or len(ml_handleJoints) < 3:
@@ -4645,6 +4981,7 @@ def _limb_rig_segments_bezier_section_seg_aims(
 
     mStart = ml_mains[0]
     mEnd = ml_mains[-1]
+    l_toDrive = []#...(subs, seg handle), authored curve only
 
     def _is_interior(m_main):
         return m_main not in (ml_handleJoints[0], ml_handleJoints[-1])
@@ -4660,7 +4997,10 @@ def _limb_rig_segments_bezier_section_seg_aims(
         str_slot = _limb_bezier_main_slot_key(mEnd, ml_mains)
         ml_back, _ml_fwd = BEZIERIKBLOCK.bezier_ik_subs_split_by_modifier(
             (md_subs or {}).get(str_slot, []))
-        _limb_bezier_drive_subs_from_seg_handle(ml_back, mSeg)
+        if mAuthoredCurve:
+            l_toDrive.append((ml_back, mSeg))
+        else:
+            _limb_bezier_drive_subs_from_seg_handle(ml_back, mSeg)
         log.debug('|{0}| >> section {1} end | {2} | back subs {3}'.format(
             _str_func, section_idx, mEnd.p_nameShort, len(ml_back)))
 
@@ -4675,9 +5015,17 @@ def _limb_rig_segments_bezier_section_seg_aims(
         str_slot = _limb_bezier_main_slot_key(mStart, ml_mains)
         _ml_back, ml_fwd = BEZIERIKBLOCK.bezier_ik_subs_split_by_modifier(
             (md_subs or {}).get(str_slot, []))
-        _limb_bezier_drive_subs_from_seg_handle(ml_fwd, mSeg)
+        if mAuthoredCurve:
+            l_toDrive.append((ml_fwd, mSeg))
+        else:
+            _limb_bezier_drive_subs_from_seg_handle(ml_fwd, mSeg)
         log.debug('|{0}| >> section {1} start | {2} | forward subs {3}'.format(
             _str_func, section_idx, mStart.p_nameShort, len(ml_fwd)))
+
+    if l_toDrive:
+        RIGBEZIER.bezier_handles_snap_to_curve(mAuthoredCurve, ml_mains, ml_subs_per_main)
+        for ml_subs, mSeg in l_toDrive:
+            _limb_bezier_drive_subs_from_seg_handle(ml_subs, mSeg)
 
 
 def _limb_bezier_connect_section_twist(
@@ -4934,6 +5282,46 @@ def _limb_rig_segments_bezier_handle_aims(
             mRoot, mRigNull, mBlock, _jointOrientation)
 
 
+def _limb_bezier_section_authored_finish(
+        section_idx, ml_handleJoints, ml_mains, ml_subs_per_main, l_authoredCVs,
+        l_restPositions, mDriverCurve, d_midRest=None):
+    """
+    Last step for a section with a prerig-authored curve: settle the limb end tangent and the mid, then log the
+    proof lines.
+
+    l_restPositions: segment joint positions before spline IK moved them. Off the curve here means the
+    skeleton was built before the prerig curve was last edited.
+    """
+    _str_func = '_limb_rig_segments_bezier_section'#...reports for that step
+    l_targets = _limb_bezier_authored_sub_targets(ml_mains, ml_subs_per_main, l_authoredCVs)
+
+    # followRoot can roll the limb end main (wrist / ankle), swinging the sub under it. Nothing constrains that sub.
+    for mMain, mSub, v_cv in l_targets:
+        if mMain.mNode == ml_handleJoints[-1].mNode:
+            (mSub.getMessageAsMeta('masterGroup') or mSub).p_position = v_cv
+
+    # Held again because the mid follows the end sub, which followRoot can turn.
+    if d_midRest:
+        _limb_bezier_section_mid_hold(section_idx, d_midRest)
+        log.info(cgmGEN.logString_msg(
+            '_limb_rig_segments_bezier_section_mid', 'section {0} | mid to CV: {1:.4f}'.format(
+                section_idx, DIST.get_distance_between_points(
+                    d_midRest['v_authored'], d_midRest['mControlMid'].p_position))))
+
+    log.info(cgmGEN.logString_msg(
+        _str_func, 'section {0} | prerig curve | max joint to curve: {1:.4f}'.format(
+            section_idx,
+            max([DIST.get_closest_point(v_pos, mDriverCurve.mNode)[1] for v_pos in l_restPositions]))))
+
+    l_interior = [mObj.mNode for mObj in ml_handleJoints[1:-1]]
+    l_elbow = [DIST.get_distance_between_points(mSub.p_position, v_cv)
+               for mMain, mSub, v_cv in l_targets
+               if mMain.mNode in l_interior]
+    if l_elbow:
+        log.info(cgmGEN.logString_msg(
+            _str_func, 'section {0} | elbow sub to CV: {1:.4f}'.format(section_idx, max(l_elbow))))
+
+
 def _limb_rig_segments_bezier_section(
         self, section_idx, mRigNull, mBlock, mModule, ml_blendJoints,
         l_rollKeys, _d_ribbonShare):
@@ -4975,9 +5363,25 @@ def _limb_rig_segments_bezier_section(
     ml_handleJoints = mRigNull.msgList_get('handleJoints') or []
     mRoot = mRigNull.rigRoot
     _jointOrientation = self.d_orientation['str']
+    str_base = '{0}_seg_{1}_bezier'.format(self.d_module['partName'], section_idx)
+
+    # ikSplineBezierMode=prerig: controls go to the authored CVs before anything constrains them.
+    d_authored = _limb_prerig_bezier_section_get(mBlock, section_idx)
+    mAuthoredCurve = None
+    l_authoredCVs = None
+    if d_authored:
+        mAuthoredCurve = BEZIERIKBLOCK.bezier_prerig_curve_copy_for_rig(
+            mBlock, str_base, len(ml_mains), section=d_authored['prerigIdx'])
+        _mCurve, str_shape = RIGBEZIER.bezier_curve_resolve(mAuthoredCurve)
+        # Recorded now: once wired, the CVs follow the controls and can't show that a control moved.
+        l_authoredCVs = [mc.pointPosition(str_cv, world=True)
+                         for str_cv in mc.ls('{0}.cv[*]'.format(str_shape), flatten=True)]
+        l_restPositions = [mJnt.p_position for mJnt in ml_segJoints]
+        RIGBEZIER.bezier_handles_snap_to_curve(mAuthoredCurve, ml_mains, ml_bezierSubsPerMain)
+
     _limb_rig_segments_bezier_section_seg_aims(
         self, section_idx, mRigNull, ml_handleJoints, ml_blendJoints,
-        ml_mains, md_subs)
+        ml_mains, md_subs, mAuthoredCurve=mAuthoredCurve, ml_subs_per_main=ml_bezierSubsPerMain)
 
     for mJnt in ml_segJoints:
         mJnt.drawStyle = 2
@@ -5001,7 +5405,6 @@ def _limb_rig_segments_bezier_section(
     ml_ikUse[-1] = mIKSplineEnd
     mIKSplineEnd.p_parent = ml_segJoints[-1].p_parent
 
-    str_base = '{0}_seg_{1}_bezier'.format(self.d_module['partName'], section_idx)
     int_bezier_sections = max(1, len(ml_mains) - 1)
 
     log.info(cgmGEN.logString_msg(
@@ -5018,6 +5421,8 @@ def _limb_rig_segments_bezier_section(
         jointList=[mObj.mNode for mObj in ml_ikUse],
         baseName=str_base,
         bezierSections=int_bezier_sections,
+        useBezierCurve=mAuthoredCurve.mNode if mAuthoredCurve else None,
+        driverMatchBezier=bool(mAuthoredCurve),
         bezierAnchorMode=_str_bezier_mode,
         advancedTwistSetup=True,
         moduleInstance=mModule,
@@ -5041,15 +5446,18 @@ def _limb_rig_segments_bezier_section(
         ml_subs_per_main=ml_bezierSubsPerMain,
         baseName=str_base,
         templateCurve=True,
-        snapHandles=True)
+        snapHandles=not mAuthoredCurve)#...authored: already on the CVs, and the elbow subs are constrained by now
     mRigNull.connectChildNode(
         res_wire['mControlsGroup'].mNode,
         'bezierIKControlsGrp{0}'.format(str_suffix),
         'rigNull')
 
-    _limb_rig_segments_bezier_section_mid(
+    d_midRest = _limb_rig_segments_bezier_section_mid(
         self, section_idx, mRigNull, mBlock, ml_handleJoints, mRoot,
-        ml_mains, md_subs)
+        ml_mains, md_subs, l_authoredCVs=l_authoredCVs)
+    if d_midRest:
+        # Before stretch: it records the rest length from the live curve, which the mid drives.
+        _limb_bezier_section_mid_hold(section_idx, d_midRest)
 
     if mPlug_masterScale and mDriverCurve.hasAttr('masterScale'):
         mDriverCurve.doConnectIn('masterScale', mPlug_masterScale.p_combinedShortName)
@@ -5075,6 +5483,11 @@ def _limb_rig_segments_bezier_section(
         _limb_rig_segments_bezier_end_main_follow_root(
             self, section_idx, ml_mains[-1],
             ml_handleJoints, ml_blendJoints, mBlock, _jointOrientation)
+
+    if mAuthoredCurve:
+        _limb_bezier_section_authored_finish(
+            section_idx, ml_handleJoints, ml_mains, ml_bezierSubsPerMain, l_authoredCVs,
+            l_restPositions, mDriverCurve, d_midRest=d_midRest)
 
     log.debug(cgmGEN._str_subLine)
     return []
@@ -5143,6 +5556,7 @@ def rig_prechecks(self):
             if str_squashMeasure == 'pointDist':
                 self.l_precheckWarnings.append(
                     'squashMeasure pointDist is experimental — prefer arcLength for production rigs.')
+            self.l_precheckErrors.extend(_limb_prerig_bezier_precheck_errors(mBlock))
             
         #str_ikEnd = mBlock.getEnumValueString('ikEnd')
         #ml_formHandles = mBlock.msgList_get('formHandles')
@@ -5909,6 +6323,8 @@ def rig_skeleton(self):
         #ml_handleJoints[-1].p_orient = ml_handleJoints[-2].p_orient
         #JOINT.freezeOrientation(ml_handleJoints[-1].mNode)      
             
+        l_authoredSections = [d['rigIdx'] for d in _limb_prerig_bezier_sections(mBlock)]
+        
         for i,ml_set in list(self.md_roll.items()):
             if i == -1:
                 continue
@@ -5989,6 +6405,15 @@ def rig_skeleton(self):
                 if ii == 0:
                     continue
                 mJnt.parent = ml_segmentChain[ii-1]
+            
+            if i in l_authoredSections:
+                #The skin joint aims at the next main joint. On a bowed curve the first roll sits off that line, and
+                #translate stretch and spline twist need each joint to point at its child. Done while still in world.
+                JOINT.orientChain(ml_segmentChain,
+                                  axisAim='{0}+'.format(self.d_orientation['str'][0]),
+                                  axisUp='{0}+'.format(self.d_orientation['str'][1]),
+                                  worldUpAxis=ml_set[0].getAxisVector('{0}+'.format(self.d_orientation['str'][1])),
+                                  relativeOrient=False)
         
             ml_segmentChain[0].parent = ml_parentJoints[i]
             
