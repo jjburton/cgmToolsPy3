@@ -5589,7 +5589,19 @@ def blockDat_load_state(self,state = None,blockDat = None, d_warnings = None, ov
                     _l_warnings.append(msg)
             md_match = blockDat_matchHandlesByNames(ml_handles, _names, _str_func, _l_warnings,
                                                    savedNameRoot=(blockDat.get('ud') or {}).get('cgmNameRoot') or '')
-            if not md_match:
+            if len(ml_handles) == _len_posTempl:
+                #Same handle set. A renamed block (duplicate) only name matches its fixed-name handles (pivot helpers: base, heel...),
+                #so pair the rest by index or the main handles never get their data
+                _l_matchedNodes = [mObj.mNode for mObj in list(md_match.values())]
+                _cntByIndex = 0
+                for i, mHandle in enumerate(ml_handles):
+                    if i not in md_match and mHandle.mNode not in _l_matchedNodes:
+                        md_match[i] = mHandle
+                        _cntByIndex += 1
+                md_match = {i: md_match[i] for i in sorted(md_match)}#index order: main handles before the pivots that follow them
+                log.info(cgmGEN.logString_msg(_str_func, "{0} handle match | name: {1} | index: {2} | total: {3}".format(
+                    state, len(_l_matchedNodes), _cntByIndex, len(ml_handles))))
+            elif not md_match:
                 for i, mHandle in enumerate(ml_handles):
                     md_match[i] = mHandle
         else:
