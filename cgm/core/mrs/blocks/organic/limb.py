@@ -3925,15 +3925,20 @@ def _limb_bezier_segment_handle_semisphere_size(
 
 def _limb_rig_shapes_bezier_segment_handle_cast(
         self, mObj, mHandleFactory, offset, aim_vector, size_semisphere=None,
-        control_type='main', tag_bezier_main=False):
-    """limbSegmentHandle cast (semiSphere lobes) on a transform."""
+        control_type='main', tag_bezier_main=False, cast_origin=None):
+    """
+    limbSegmentHandle cast (semiSphere lobes) on a transform.
+
+    cast_origin: world start for the rays, default mObj.
+    """
     ml_shapes = self.atBuilderUtils(
         'shapes_fromCast',
         targets=mObj,
         offset=offset,
         aimVector=aim_vector,
         mode='limbSegmentHandle',
-        size=size_semisphere)
+        size=size_semisphere,
+        castOrigin=cast_origin)
     if not ml_shapes:
         return
     CORERIG.shapeParent_in_place(
@@ -4072,7 +4077,7 @@ def _limb_bezier_sub_control_type(str_name_mod):
 
 
 def _limb_rig_shapes_bezier_sub_segment_handle(
-        self, mSub, mHandleFactory, offset, aim_vector, mBlock, str_name_mod):
+        self, mSub, mHandleFactory, offset, aim_vector, mBlock, str_name_mod, cast_origin=None):
     """Bezier sub: limbSegmentHandle semiSphere (same radius as main segment cast)."""
     f_size = _limb_bezier_segment_handle_semisphere_size(
         mBlock, offset, 1.0, mRigNull=self.mRigNull)
@@ -4080,12 +4085,13 @@ def _limb_rig_shapes_bezier_sub_segment_handle(
         self, mSub, mHandleFactory, offset, aim_vector,
         size_semisphere=f_size,
         control_type=_limb_bezier_sub_control_type(str_name_mod),
-        tag_bezier_main=False)
+        tag_bezier_main=False,
+        cast_origin=cast_origin)
 
 
 def _limb_rig_shapes_bezier_section(
         self, section_idx, ml_mains, ml_fkShapes, ml_fkCastTargets, mHandleFactory,
-        md_mains_by_section=None, offset=0, aim_vector=None):
+        md_mains_by_section=None, offset=0, aim_vector=None, str_meshShape=None):
     """Segment handle shapes on Bezier mains + tertiary segment subs (one roll section)."""
     _str_func = '_limb_rig_shapes_bezier_section'
     mRigNull = self.mRigNull
@@ -4095,6 +4101,12 @@ def _limb_rig_shapes_bezier_section(
         log.warning("|{0}| >> section {1} | need 2+ mains, got {2}".format(
             _str_func, section_idx, len(ml_mains)))
         return
+
+    d_authored = _limb_prerig_bezier_section_get(mBlock, section_idx)
+    l_authoredCVs = None
+    if d_authored:
+        l_authoredCVs = BEZIERIKBLOCK.bezier_prerig_curve_cv_positions(
+            mBlock, len(ml_mains), section=d_authored['prerigIdx'])
 
     ml_subs_all = []
     ml_tracks_all = []
@@ -4125,7 +4137,12 @@ def _limb_rig_shapes_bezier_section(
         ml_subs = []
         for str_nameMod, v_neighbor in l_sub_defs:
             mSub = mMain.doCreateAt(setClass=True)
-            mSub.p_position = BEZIERIKBLOCK.rig_shapes_bezier_sub_pos(v_main, v_neighbor)
+            pos_chain = BEZIERIKBLOCK.rig_shapes_bezier_sub_pos(v_main, v_neighbor)
+            mSub.p_position = pos_chain
+            if l_authoredCVs:
+                # rig_segments later moves the sub to this CV: a shape built anywhere else is carried off the mesh.
+                # Position only, the sub keeps its main's orientation.
+                mSub.p_position = l_authoredCVs[(i * 3) - 1 if str_nameMod == 'back' else (i * 3) + 1]
             mSub.doCopyNameTagsFromObject(
                 mMain.mNode,
                 ignore=['cgmType', 'cgmTypeModifier', 'cgmNameModifier', 'cgmAlias'])
@@ -4134,8 +4151,14 @@ def _limb_rig_shapes_bezier_section(
             mSub.doStore('cgmType', 'handle')
             mSub.doName()
 
+            cast_origin = None
+            if l_authoredCVs and str_meshShape:
+                cast_origin = BEZIERIKBLOCK.rig_shapes_bezier_sub_cast_origin(
+                    self, mSub, str_meshShape, pos_chain)
+
             _limb_rig_shapes_bezier_sub_segment_handle(
-                self, mSub, mHandleFactory, offset, aim_vector, mBlock, str_nameMod)
+                self, mSub, mHandleFactory, offset, aim_vector, mBlock, str_nameMod,
+                cast_origin=cast_origin)
             mSub.p_parent = mMain
 
             mTrackCrv = BEZIERIKBLOCK.rig_shapes_bezier_main_to_sub_track(
@@ -4173,16 +4196,33 @@ def _limb_rig_shapes_bezier_segments(
         self, ml_fkShapes, ml_fkCastTargets, mHandleFactory, offset=0, aim_vector=None):
     """All roll sections from md_bezierSegMainsBySection (shoulder–elbow, elbow–wrist, …)."""
     md_mains = getattr(self, 'md_bezierSegMainsBySection', None) or {}
-    for section_idx in sorted(md_mains.keys()):
-        if section_idx == -1:
-            continue
-        ml_mains = md_mains.get(section_idx) or []
-        _limb_rig_shapes_bezier_section(
-            self, section_idx, ml_mains, ml_fkShapes,
-            ml_fkCastTargets, mHandleFactory,
-            md_mains_by_section=md_mains,
-            offset=offset,
-            aim_vector=aim_vector)
+    mBlock = self.mBlock
+    mCastMesh = None
+    str_meshShape = None
+    try:
+        # One cast mesh for all sections, only when the bezier is authored in prerig.
+        if BEZIERIKBLOCK.block_bezier_prerig_curve_active(mBlock):
+            mCastMesh = mBlock.atUtils('get_castMesh', True)
+            if mCastMesh:
+                str_meshShape = mCastMesh.getShapes()[0]
+            else:
+                log.warning(cgmGEN.logString_msg(
+                    '_limb_rig_shapes_bezier_segments', 'no cast mesh | sub shapes cast from the sub'))
+
+        for section_idx in sorted(md_mains.keys()):
+            if section_idx == -1:
+                continue
+            ml_mains = md_mains.get(section_idx) or []
+            _limb_rig_shapes_bezier_section(
+                self, section_idx, ml_mains, ml_fkShapes,
+                ml_fkCastTargets, mHandleFactory,
+                md_mains_by_section=md_mains,
+                offset=offset,
+                aim_vector=aim_vector,
+                str_meshShape=str_meshShape)
+    finally:
+        if mCastMesh:
+            mCastMesh.delete()
 
 
 def _limb_bezier_unique_mains_from_sections(md_mains_by_section):

@@ -502,16 +502,15 @@ def block_bezier_prerig_curve(mBlock, section=None):
     return mPrerigNull.getMessageAsMeta('bezierPrerigCurve')
 
 
-def bezier_prerig_curve_copy_for_rig(mBlock, str_baseName, int_anchor_count, section=None):
+def bezier_prerig_curve_cv_positions(mBlock, int_anchor_count, section=None):
     """
-    Static rig copy of the prerig bezier (world CV positions) for IK.bezier_spline useBezierCurve.
+    World CV positions of the prerig bezier: where the rig mains and subs end up.
 
-    The rig never references prerig nodes directly — block state changes would break it.
     Raises when the prerig curve is missing or its anchor count no longer matches the bezier mains
     (e.g. ikMidControlNum changed without a prerig rebuild).
     section: Limb roll section as a prerigHandles index — not the rig section index.
     """
-    _str_func = 'bezier_prerig_curve_copy_for_rig'
+    _str_func = 'bezier_prerig_curve_cv_positions'
     mPrerigCurve = block_bezier_prerig_curve(mBlock, section)
     str_fix = 'rebuild prerig' if section is None else 'section {0}: run Create Joint Helpers'.format(section)
     if not mPrerigCurve:
@@ -539,6 +538,20 @@ def bezier_prerig_curve_copy_for_rig(mBlock, str_baseName, int_anchor_count, sec
 
     l_cvs = [mc.xform('{0}.cv[{1}]'.format(str_shape, _i), q=True, ws=True, t=True)
              for _i in range(int_cvs)]
+    return l_cvs
+
+
+def bezier_prerig_curve_copy_for_rig(mBlock, str_baseName, int_anchor_count, section=None):
+    """
+    Static rig copy of the prerig bezier (world CV positions) for IK.bezier_spline useBezierCurve.
+
+    The rig never references prerig nodes directly — block state changes would break it.
+    Raises when the prerig curve is missing or its anchor count no longer matches the bezier mains
+    (e.g. ikMidControlNum changed without a prerig rebuild).
+    section: Limb roll section as a prerigHandles index — not the rig section index.
+    """
+    _str_func = 'bezier_prerig_curve_copy_for_rig'
+    l_cvs = bezier_prerig_curve_cv_positions(mBlock, int_anchor_count, section)
     mBezierCurve = cgmMeta.asMeta(
         CURVES.create_bezier_nurbs_curve('{0}_bezier_crv'.format(str_baseName), l_cvs),
         'cgmObject', setClass=True)
@@ -547,9 +560,9 @@ def bezier_prerig_curve_copy_for_rig(mBlock, str_baseName, int_anchor_count, sec
     mBezierCurve.doName()
     log.info(cgmGEN.logString_msg(
         _str_func, 'from prerig {0} | {1}cvs={2}'.format(
-            mPrerigCurve.p_nameShort,
+            block_bezier_prerig_curve(mBlock, section).p_nameShort,
             '' if section is None else 'section={0} '.format(section),
-            int_cvs)))
+            len(l_cvs))))
     return mBezierCurve
 
 
