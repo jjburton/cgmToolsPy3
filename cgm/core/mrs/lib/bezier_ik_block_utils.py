@@ -19,7 +19,7 @@ import cgm.core.lib.math_utils as MATH
 import cgm.core.lib.position_utils as POS
 import cgm.core.lib.rigging_utils as CORERIG
 import cgm.core.lib.string_utils as CORESTRING
-import cgm.core.tools.lib.snap_calls as SNAPCALLS
+import cgm.core.lib.rayCaster as RAYS
 import cgm.core.rig.constraint_utils as RIGCONSTRAINT
 import cgm.core.lib.constraint_utils as CONSTRAINT
 
@@ -613,6 +613,8 @@ def prerig_bezier_curve_build(mBlock, ml_anchors, f_size, section=None, mParent=
     ml_anchors match the rig bezier mains: first prerig handle, ikMidHelpers, last prerig handle.
     In/out tangent handles are children of their anchor. create_jointHelpers rides joint helpers on
     this curve unless joint count matches handle count, in which case they follow their prerig handles; RIGFRAME.bezier copies it as the IK curve (bezier_prerig_curve_copy_for_rig).
+    Tangent rotate does not move the curve. The matching rig sub control and its cast take the
+    tangent's world orientation.
     Stores prerigNull.bezierPrerigCurve + msgList bezierPrerigHandles.
 
     section: Limb roll section as a prerigHandles index. Stores sectionBezierCurve_{section} + msgList
@@ -661,7 +663,13 @@ def prerig_bezier_curve_build(mBlock, ml_anchors, f_size, section=None, mParent=
                        *[1.0 / _s if abs(_s) > 1e-6 else 1.0 for _s in l_anchorScale])
             mTangent.p_position = l_cvs[idx_cv]
             BLOCKSHAPES.color(mBlock, mTangent.mNode, controlType='sub')
-            ATTR.set_standardFlags(mTangent.mNode, ['rx', 'ry', 'rz', 'sx', 'sy', 'sz', 'v'])
+            # Rotate is open on module tangents: the matching rig sub takes this world orientation
+            # (rig_shapes_bezier_ik_subs).
+            # Limb section subs never read it, so section tangents stay locked.
+            l_lock = ['sx', 'sy', 'sz', 'v']
+            if section is not None:
+                l_lock = ['rx', 'ry', 'rz'] + l_lock
+            ATTR.set_standardFlags(mTangent.mNode, l_lock)
             ml_drivers[idx_cv] = mTangent
             ml_tangents.append(mTangent)
 
@@ -767,7 +775,7 @@ def rig_shapes_bezier_segment_handle_semisphere_size(
 
 def rig_shapes_bezier_segment_handle_shape(
         self, mObj, mHandleFactory, aim_vector, offset, scale=1.0,
-        control_type='accent', ml_chain=None):
+        control_type='accent', ml_chain=None, cast_origin=None):
     """limbSegmentHandle semiSphere cast (limb bezier subs / neck handleJoints style)."""
     mBlock = self.mBlock
     f_size = rig_shapes_bezier_segment_handle_semisphere_size(
@@ -778,7 +786,8 @@ def rig_shapes_bezier_segment_handle_shape(
         offset=offset,
         aimVector=aim_vector,
         mode='limbSegmentHandle',
-        size=f_size)
+        size=f_size,
+        castOrigin=cast_origin)
     if not ml_shapes:
         return
     CORERIG.shapeParent_in_place(
@@ -832,60 +841,134 @@ def rig_shapes_bezier_ik_cube_from_fk(self, mIKControl, mSnapSource, mFKShape, s
         self, mIKControl, mFKShape, 'cube', mSnapSource, scale)
 
 
+def _bezier_cast_cross_sides(mObj, str_meshShape, str_cross, pos_origin):
+    """{'x+': distance from pos_origin to the nearest hit, or None on a miss} on mObj's cross axes."""
+    d_sides = {}
+    for axis in str_cross:
+        for d in '+-':
+            p = RAYS.get_cast_pos(
+                mObj.mNode, axis + d, 'near', str_meshShape,
+                startPoint=pos_origin, maxDistance=100000)
+            d_sides[axis + d] = (
+                DIST.get_distance_between_points(p, pos_origin) if p else None)
+    return d_sides
+
+
+def _bezier_cast_side_center(d_sides, axis):
+    """Offset from the cast origin to the midpoint of both hits on axis (0.0 if either missed)."""
+    d_pos, d_neg = d_sides[axis + '+'], d_sides[axis + '-']
+    if d_pos is None or d_neg is None:
+        return 0.0
+    return (d_pos - d_neg) / 2.0
+
+
+def _bezier_cast_outlier_sides(d_sides):
+    """Sides over 2x the average of the other real hits. Needs at least 3 hits."""
+    l_hits = [v for v in d_sides.values() if v is not None]
+    if len(l_hits) < 3:
+        return []
+    _max = max(l_hits)
+    _distCheck = MATH.average([v for v in l_hits if v is not _max]) * 2.0
+    return sorted(k for k, v in d_sides.items() if v is not None and v > _distCheck)
+
+
+def _bezier_cast_recentre(mObj, str_meshShape, str_cross, pos_start):
+    """
+    Cross-section cast from pos_start, with the origin moved toward the midpoint of the hits.
+    None if every cross side misses from pos_start, else a dict:
+    pos_origin, d_sides (cast from pos_origin), d_shift (per axis), recentred
+    ('yes' / 'no' / 'discarded') and outliers (side keys).
+    """
+    pos_origin = pos_start
+    d_first = _bezier_cast_cross_sides(mObj, str_meshShape, str_cross, pos_origin)
+    if all(v is None for v in d_first.values()):
+        return None
+
+    # Move the cast origin to the midpoint of the hits so widths are not chords through mObj.
+    d_sides = d_first
+    d_shift = dict.fromkeys(str_cross, 0.0)
+    b_lostHit = False
+    for _ in range(2):
+        d_step = {axis: _bezier_cast_side_center(d_sides, axis) for axis in str_cross}
+        if max(abs(v) for v in d_step.values()) < 0.001:
+            break
+        for axis in str_cross:
+            pos_origin = DIST.get_pos_by_vec_dist(
+                pos_origin, MATH.get_obj_vector(mObj.mNode, axis + '+'), d_step[axis])
+            d_shift[axis] += d_step[axis]
+        d_recast = _bezier_cast_cross_sides(
+            mObj, str_meshShape, str_cross, list(pos_origin))
+        b_lostHit = any(
+            d_sides[k] is not None and d_recast[k] is None for k in d_sides)
+        d_sides = d_recast
+        if b_lostHit:
+            break
+
+    b_moved = any(d_shift.values())
+    str_recentred = 'yes' if b_moved else 'no'
+    l_outliers = _bezier_cast_outlier_sides(d_sides)
+    if b_moved and (b_lostHit or l_outliers):
+        str_recentred = 'discarded'
+        d_sides = d_first
+        d_shift = dict.fromkeys(str_cross, 0.0)
+        pos_origin = pos_start
+        l_outliers = _bezier_cast_outlier_sides(d_sides)
+
+    return {'pos_origin': list(pos_origin), 'd_sides': d_sides, 'd_shift': d_shift,
+            'recentred': str_recentred, 'outliers': l_outliers}
+
+
 def rig_shapes_bezier_cast_mesh_spans(self, mObj, str_meshShape, offset):
-    """Cast spans at mObj (limbSegmentHandle / limb bezier main cube sizing)."""
+    """
+    Cross-section cast at mObj (bezier main cube sizing), re-centred inside the mesh.
+    Returns (md_span, md_center, str_note): size per local axis, offset from mObj per local
+    axis, and what happened for logging. None if every cross side misses.
+    """
+    _str_func = 'rig_shapes_bezier_cast_mesh_spans'
     str_orientation = self.d_orientation['str']
-    pos_obj = mObj.p_position
+    str_cross = str_orientation[1:3]
     dist_fallback = offset * 5
-    md_sides = {}
-    for axis in str_orientation:
-        md_sides[axis] = {}
-        for d in ['+', '-']:
-            p = SNAPCALLS.get_special_pos(
-                [mObj.mNode, str_meshShape], 'cast', axis + d)
-            if not p:
-                p = DIST.get_pos_by_axis_dist(
-                    mObj.mNode, axis + d, dist_fallback)
-            md_sides[axis][d] = DIST.get_distance_between_points(p, pos_obj)
-
-    l_cross = []
-    for axis in (str_orientation[1], str_orientation[2]):
-        l_cross.append(md_sides[axis]['+'])
-        l_cross.append(md_sides[axis]['-'])
-    _max = max(l_cross)
-    _distCheck = MATH.average([v for v in l_cross if v is not _max]) * 2.0
-
-    def _axis_span(axis, b_filter_cross):
-        d_pos = md_sides[axis]['+']
-        d_neg = md_sides[axis]['-']
-        if b_filter_cross and axis in (str_orientation[1], str_orientation[2]):
-            if d_pos > _distCheck:
-                d_pos = None
-            if d_neg > _distCheck:
-                d_neg = None
-        l_use = [v for v in (d_pos, d_neg) if v is not None]
-        if not l_use:
-            return dist_fallback * 2.0
-        if len(l_use) == 2:
-            return l_use[0] + l_use[1]
-        return l_use[0] * 2.0
+    d_cast = _bezier_cast_recentre(mObj, str_meshShape, str_cross, mObj.p_position)
+    if not d_cast:
+        log.info(cgmGEN.logString_msg(
+            _str_func, 'cast fallback | name: {0} | all cross sides missed'.format(
+                mObj.p_nameShort)))
+        return None
+    d_sides = d_cast['d_sides']
+    d_shift = d_cast['d_shift']
+    str_recentred = d_cast['recentred']
+    l_outliers = d_cast['outliers']
 
     mBlock = self.mBlock
     f_aim = (
         mBlock.getMayaAttr('jointRadius') if mBlock.hasAttr('jointRadius') else None)
     if not f_aim:
         f_aim = offset
-    f_cross_a = _axis_span(str_orientation[1], True)
-    f_cross_b = _axis_span(str_orientation[2], True)
-    return {
-        str_orientation[0]: f_aim,
-        str_orientation[1]: f_cross_a,
-        str_orientation[2]: f_cross_b,
-    }
+
+    md_span = {str_orientation[0]: f_aim}
+    md_center = {str_orientation[0]: 0.0}
+    for axis in str_cross:
+        l_use = [d_sides[k] for k in (axis + '+', axis + '-')
+                 if d_sides[k] is not None and k not in l_outliers]
+        md_center[axis] = 0.0
+        if len(l_use) == 2:
+            md_span[axis] = l_use[0] + l_use[1]
+            md_center[axis] = d_shift[axis] + _bezier_cast_side_center(d_sides, axis)
+        elif l_use:
+            md_span[axis] = l_use[0] * 2.0
+        else:
+            md_span[axis] = dist_fallback * 2.0
+
+    str_note = 'recentred: {0} | missed: {1} | outlier: {2}'.format(
+        str_recentred, sorted(k for k, v in d_sides.items() if v is None), l_outliers)
+    return md_span, md_center, str_note
 
 
 def rig_shapes_bezier_main_cast_box_size(self, mMain, offset=None):
-    """Cube [sx,sy,sz] from proxy cast — aim axis uses jointRadius (limb bezier mains)."""
+    """
+    Cube ([sx,sy,sz], [cx,cy,cz], str_note) from proxy cast — aim axis uses jointRadius (limb bezier mains).
+    Center is the cube offset from mMain along its local axes. None if the cast fails.
+    """
     _str_func = 'rig_shapes_bezier_main_cast_box_size'
     offset = offset if offset is not None else getattr(self, 'v_offset', None)
     if not offset and getattr(self, 'mPuppet', None):
@@ -896,28 +979,37 @@ def rig_shapes_bezier_main_cast_box_size(self, mMain, offset=None):
         return None
     try:
         str_meshShape = mMesh.getShapes()[0]
-        md_span = rig_shapes_bezier_cast_mesh_spans(
+        _spans = rig_shapes_bezier_cast_mesh_spans(
             self, mMain, str_meshShape, offset)
     except Exception as err:
         log.warning(cgmGEN.logString_msg(
             _str_func, 'cast fail {0} | {1}'.format(mMain.p_nameShort, err)))
-        md_span = None
+        _spans = None
     finally:
         try:
             mMesh.delete()
         except Exception:
             pass
-    if not md_span:
+    if not _spans:
         return None
-    return [md_span['x'], md_span['y'], md_span['z']]
+    md_span, md_center, str_note = _spans
+    return [md_span[a] for a in 'xyz'], [md_center[a] for a in 'xyz'], str_note
 
 
 def rig_shapes_bezier_main_cube_cast_sized(
         self, mMain, mFKShape=None, offset=None, scale=1.2):
-    """Cast-thin cube on main IK (jointRadius on aim); FK fallback if cast fails."""
+    """
+    Cast-thin cube on main IK (jointRadius on aim); FK fallback if cast fails.
+    A cast cube shape is centered between the cross-axis hits; mMain itself does not move.
+    """
+    _str_func = 'rig_shapes_bezier_main_cube_cast_sized'
     offset = offset if offset is not None else getattr(self, 'v_offset', None)
-    l_size = rig_shapes_bezier_main_cast_box_size(self, mMain, offset)
+    _cast = rig_shapes_bezier_main_cast_box_size(self, mMain, offset)
+    l_size, l_center, str_note = _cast if _cast else (None, None, 'no cast')
     if not l_size and mFKShape:
+        log.info(cgmGEN.logString_msg(
+            _str_func, 'cast fallback | name: {0} | using FK cross size'.format(
+                mMain.p_nameShort)))
         f_cross = rig_shapes_fk_shape_cross_size(mFKShape, scale)
         mBlock = self.mBlock
         f_aim = (
@@ -935,6 +1027,17 @@ def rig_shapes_bezier_main_cube_cast_sized(
     _ik_shape = CURVES.create_fromName('cube', size=l_size, bakeScale=True)
     mIKShape = cgmMeta.validateObjArg(_ik_shape, 'cgmObject', setClass=True)
     mIKShape.doSnapTo(mMain)
+    if l_center:
+        pos_center = mMain.p_position
+        for str_axis, f_center in zip('xyz', l_center):
+            pos_center = DIST.get_pos_by_vec_dist(
+                pos_center, MATH.get_obj_vector(mMain.mNode, str_axis + '+'), f_center)
+        mIKShape.p_position = pos_center
+    log.info(cgmGEN.logString_msg(
+        _str_func, 'main cast | name: {0} | center offset: {1} | size: {2} | {3}'.format(
+            mMain.p_nameShort,
+            [round(v, 3) for v in l_center or [0.0, 0.0, 0.0]],
+            [round(v, 3) for v in l_size], str_note)))
     CORERIG.shapeParent_in_place(
         mMain.mNode, mIKShape.mNode, False, replaceShapes=True)
 
@@ -2123,6 +2226,75 @@ def bezier_ik_reinit_session_meta(self):
     self.md_bezierIKSubsBySlot = md_subs
 
 
+def bezier_prerig_tangents_get(mBlock, int_anchor_count):
+    """
+    Module prerig tangents (bezierPrerigHandles) in curve order: start out, mid in, mid out, ..., end in.
+
+    For main i: back sub = index 2i-1, forward sub = index 2i.
+    Returns [] when the bezier is not authored in prerig or the count doesn't match the mains.
+    """
+    _str_func = 'bezier_prerig_tangents_get'
+    if not block_bezier_prerig_curve_active(mBlock):
+        return []
+    mPrerigNull = mBlock.getMessageAsMeta('prerigNull')
+    if not mPrerigNull:
+        return []
+    ml_tangents = mPrerigNull.msgList_get('bezierPrerigHandles') or []
+    int_expected = 2 * (int_anchor_count - 1)
+    if len(ml_tangents) != int_expected:
+        log.warning(cgmGEN.logString_msg(
+            _str_func, 'tangents={0}, mains need {1} | subs keep main orientation'.format(
+                len(ml_tangents), int_expected)))
+        return []
+    return ml_tangents
+
+
+def rig_shapes_bezier_sub_cast_origin(self, mSub, str_meshShape, pos_chain):
+    """
+    World position a sub's half-sphere rays start from. Only the cast moves, never mSub.
+
+    Starts at mSub (on its prerig sphere). If a cross side misses there, pos_chain (the 1/3
+    chord point) slid along mSub's aim axis to the sphere's level is used when it hits more
+    sides. The start is then re-centred like the main cube cast. mSub's position if all miss.
+    """
+    _str_func = 'rig_shapes_bezier_sub_cast_origin'
+    str_orientation = self.d_orientation['str']
+    str_cross = str_orientation[1:3]
+    pos_sub = mSub.p_position
+
+    pos_start, str_source = pos_sub, 'sphere'
+    d_sides = _bezier_cast_cross_sides(mSub, str_meshShape, str_cross, pos_sub)
+    if None in d_sides.values():
+        v_aim = MATH.get_obj_vector(mSub.mNode, str_orientation[0] + '+')
+        f_along = MATH.dotproduct([s - c for s, c in zip(pos_sub, pos_chain)], v_aim)
+        pos_level = list(DIST.get_pos_by_vec_dist(pos_chain, v_aim, f_along))
+        d_level = _bezier_cast_cross_sides(mSub, str_meshShape, str_cross, pos_level)
+        if list(d_level.values()).count(None) < list(d_sides.values()).count(None):
+            pos_start, str_source = pos_level, 'chain point'
+
+    pos_origin, str_recentred, l_outliers = pos_sub, 'no', []
+    d_cast = _bezier_cast_recentre(mSub, str_meshShape, str_cross, pos_start)
+    if d_cast:
+        pos_origin = d_cast['pos_origin']
+        d_sides = d_cast['d_sides']
+        str_recentred = d_cast['recentred']
+        l_outliers = d_cast['outliers']
+    else:
+        str_source = 'none'
+
+    l_sides = []
+    for k, v in d_sides.items():
+        str_side = 'miss' if v is None else '{0:.3f}'.format(v)
+        if k in l_outliers:
+            str_side += ' dropped (outlier)'
+        l_sides.append('{0}: {1}'.format(k, str_side))
+    log.info(cgmGEN.logString_msg(
+        _str_func, 'sub: {0} | pos: {1} | cast origin: {2} | from: {3} | recentred: {4} | {5}'.format(
+            mSub.p_nameShort, [round(v, 3) for v in pos_sub], [round(v, 3) for v in pos_origin],
+            str_source, str_recentred, ' | '.join(l_sides))))
+    return pos_origin
+
+
 def rig_shapes_bezier_ik_subs(self, ml_fkShapes, ml_fkCastTargets, mHandleFactory):
     """Bezier tangent sub-handles (ikBezierSub) for rig_shapes; rig_controls registers later."""
     mRigNull = self.mRigNull
@@ -2153,62 +2325,109 @@ def rig_shapes_bezier_ik_subs(self, ml_fkShapes, ml_fkCastTargets, mHandleFactor
         rig_shapes_bezier_cast_aim_vector(self)
         if str_shape_mode == 'segmentHandle' else None)
     ml_spacing_chain = rig_shapes_bezier_module_joint_spacing_chain(mRigNull)
+    ml_tangents = bezier_prerig_tangents_get(mBlock, len(ml_bezierMainIK))
 
     f_mainIkScale = 1.2
     f_subScale = f_mainIkScale
+    f_sphereWarnAngle = 45.0  # halfway to sideways: a bent chain stays under this, a mis-aimed sphere does not
 
-    for i, mMain in enumerate(ml_bezierMainIK):
-        v_main = mMain.p_position
-        l_sub_defs = []
-        if i == 0:
-            l_sub_defs.append(('forward', ml_bezierMainIK[i + 1].p_position))
-        elif i == len(ml_bezierMainIK) - 1:
-            l_sub_defs.append(('back', ml_bezierMainIK[i - 1].p_position))
-        else:
-            l_sub_defs.append(('back', ml_bezierMainIK[i - 1].p_position))
-            l_sub_defs.append(('forward', ml_bezierMainIK[i + 1].p_position))
-
-        fk_idx = rig_shapes_bezier_main_fk_idx(
-            self, mMain, mRigNull, mBlock, ml_fkCastTargets, ml_fkShapes,
-            mControlIK, mControlIKBase)
-        ml_subs = []
-
-        for str_nameMod, v_neighbor in l_sub_defs:
-            mSub = mMain.doCreateAt(setClass=True)
-            mSub.p_position = rig_shapes_bezier_sub_pos(v_main, v_neighbor)
-            mSub.doCopyNameTagsFromObject(
-                mMain.mNode,
-                ignore=['cgmType', 'cgmTypeModifier', 'cgmNameModifier', 'cgmAlias'])
-            mSub.doStore('cgmTypeModifier', 'ikBezierSub')
-            mSub.doStore('cgmNameModifier', str_nameMod)
-            mSub.doStore('cgmType', 'handle')
-            mSub.doName()
-
-            if str_shape_mode == 'segmentHandle':
-                rig_shapes_bezier_segment_handle_shape(
-                    self, mSub, mHandleFactory, aim_vector, offset,
-                    control_type='accent',
-                    ml_chain=ml_spacing_chain or ml_bezierMainIK)
+    mCastMesh = None
+    str_meshShape = None
+    try:
+        if str_shape_mode == 'segmentHandle' and ml_tangents:
+            mCastMesh = mBlock.atUtils('get_castMesh', True)
+            if mCastMesh:
+                str_meshShape = mCastMesh.getShapes()[0]
             else:
-                rig_shapes_bezier_ik_shape_from_fk(
-                    self, mSub, ml_fkShapes[fk_idx], 'sphere', mSub, f_subScale)
-                mBlock.asHandleFactory(mSub.mNode).color(
-                    mSub.mNode, controlType='accent')
-            mSub.p_parent = mMain
+                log.warning(cgmGEN.logString_msg('rig_shapes_bezier_ik_subs', 'no cast mesh'))
 
-            mTrackCrv = rig_shapes_bezier_main_to_sub_track(
-                self, mMain, mSub, str_nameMod, mHandleFactory)
-            self.ml_bezierIKTrackCurves.append(mTrackCrv)
+        for i, mMain in enumerate(ml_bezierMainIK):
+            v_main = mMain.p_position
+            l_sub_defs = []
+            if i == 0:
+                l_sub_defs.append(('forward', ml_bezierMainIK[i + 1].p_position))
+            elif i == len(ml_bezierMainIK) - 1:
+                l_sub_defs.append(('back', ml_bezierMainIK[i - 1].p_position))
+            else:
+                l_sub_defs.append(('back', ml_bezierMainIK[i - 1].p_position))
+                l_sub_defs.append(('forward', ml_bezierMainIK[i + 1].p_position))
 
-            ml_subs.append(mSub)
-            self.ml_bezierIKSubControls.append(mSub)
+            fk_idx = rig_shapes_bezier_main_fk_idx(
+                self, mMain, mRigNull, mBlock, ml_fkCastTargets, ml_fkShapes,
+                mControlIK, mControlIKBase)
+            ml_subs = []
 
-        str_slot = rig_shapes_bezier_main_slot_key(
-            mMain, ml_bezierMainIK, m_slot_base, m_slot_end)
-        self.md_bezierIKSubsBySlot[str_slot] = ml_subs
-        mRigNull.msgList_connect(
-            bezier_ik_slot_msglist_attr(str_slot),
-            [mObj.mNode for mObj in ml_subs])
+            for str_nameMod, v_neighbor in l_sub_defs:
+                mSub = mMain.doCreateAt(setClass=True)
+                pos_chain = rig_shapes_bezier_sub_pos(v_main, v_neighbor)
+                mSub.p_position = pos_chain
+                mSub.doCopyNameTagsFromObject(
+                    mMain.mNode,
+                    ignore=['cgmType', 'cgmTypeModifier', 'cgmNameModifier', 'cgmAlias'])
+                mSub.doStore('cgmTypeModifier', 'ikBezierSub')
+                mSub.doStore('cgmNameModifier', str_nameMod)
+                mSub.doStore('cgmType', 'handle')
+                mSub.doName()
+
+                # World position and orientation of the matching prerig sphere; without one the chain point and main's stay.
+                # rig_frame later moves the sub to its curve point (the sphere): a shape built anywhere else is carried off the mesh.
+                # Before shaping, so the cast follows it and rig_controls groups it out of the control's values.
+                mTangent = None
+                if ml_tangents:
+                    mTangent = ml_tangents[(i * 2) - 1 if str_nameMod == 'back' else i * 2]
+                    mSub.doSnapTo(mTangent.mNode)
+
+                    # Warn only: the sphere is the artist's to aim.
+                    pos_from, pos_to = ((v_neighbor, v_main) if str_nameMod == 'back'
+                                        else (v_main, v_neighbor))
+                    v_sphereAim = MATH.get_obj_vector(mTangent.mNode, 'z+')
+                    f_angle = MATH.angleBetween(
+                        pos_from, pos_to, [p + v for p, v in zip(pos_to, v_sphereAim)])
+                    if f_angle > f_sphereWarnAngle:
+                        log.warning(cgmGEN.logString_msg(
+                            'rig_shapes_bezier_ik_subs',
+                            'sub: {0} | sphere: {1} | sphere z+ is {2:.1f} deg off the chain | sub still '
+                            'matched the sphere | rotate the sphere by hand or rebuild prerig'.format(
+                                mSub.p_nameShort, mTangent.p_nameShort, f_angle)))
+                log.info(cgmGEN.logString_msg(
+                    'rig_shapes_bezier_ik_subs', 'sub: {0} | tangent: {1} | {2}'.format(
+                        mSub.p_nameShort,
+                        mTangent.p_nameShort if mTangent else None,
+                        'matched sphere' if mTangent else 'fell back to main')))
+
+                if str_shape_mode == 'segmentHandle':
+                    cast_origin = None
+                    if mTangent and str_meshShape:
+                        cast_origin = rig_shapes_bezier_sub_cast_origin(
+                            self, mSub, str_meshShape, pos_chain)
+                    rig_shapes_bezier_segment_handle_shape(
+                        self, mSub, mHandleFactory, aim_vector, offset,
+                        control_type='accent',
+                        ml_chain=ml_spacing_chain or ml_bezierMainIK,
+                        cast_origin=cast_origin)
+                else:
+                    rig_shapes_bezier_ik_shape_from_fk(
+                        self, mSub, ml_fkShapes[fk_idx], 'sphere', mSub, f_subScale)
+                    mBlock.asHandleFactory(mSub.mNode).color(
+                        mSub.mNode, controlType='accent')
+                mSub.p_parent = mMain
+
+                mTrackCrv = rig_shapes_bezier_main_to_sub_track(
+                    self, mMain, mSub, str_nameMod, mHandleFactory)
+                self.ml_bezierIKTrackCurves.append(mTrackCrv)
+
+                ml_subs.append(mSub)
+                self.ml_bezierIKSubControls.append(mSub)
+
+            str_slot = rig_shapes_bezier_main_slot_key(
+                mMain, ml_bezierMainIK, m_slot_base, m_slot_end)
+            self.md_bezierIKSubsBySlot[str_slot] = ml_subs
+            mRigNull.msgList_connect(
+                bezier_ik_slot_msglist_attr(str_slot),
+                [mObj.mNode for mObj in ml_subs])
+    finally:
+        if mCastMesh:
+            mCastMesh.delete()
 
     if self.ml_bezierIKSubControls:
         mRigNull.msgList_connect(

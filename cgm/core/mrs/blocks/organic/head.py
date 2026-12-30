@@ -136,7 +136,8 @@ d_attrStateMask = {'define':['neckDirection'],
                           'neckIKEndLever','neckIKBaseExtend','neckIKEndExtend',
                           'ikSplineTwistEndConnect','ikSplineTwistAxis',
                           'ikSplineTwistUpStart','ikSplineTwistUpEnd',
-                          'ikMidSetup','ikMidControlNum','ikMidAimSetup']}
+                          'ikMidSetup','ikMidControlNum','ikMidAimSetup',
+                          'ikBezierControlShape']}
 
 l_createUI_attrs = ['attachPoint','attachIndex','nameIter','numControls','numJoints',
                     'addCog','addPivot','numSubShapers','segmentType',
@@ -147,6 +148,7 @@ l_createUI_attrs = ['attachPoint','attachIndex','nameIter','numControls','numJoi
                     'ribbonExtendEnds','ribbonAttachEndsToInfluence',
                     'root_dynParentMode',
                     'neckIKRoot',
+                    'ikBezierControlShape',
                     'root_dynParentScaleMode','squashSkipAim',
                     'dynParentMode','dynParentScaleMode',
                     ]
@@ -335,7 +337,8 @@ d_attrsToMake = {'visMeasure':'bool',
                  'ikSplineBezierMode':BLOCKSHARE._d_attrsTo_make['ikSplineBezierMode'],
                  'squashSkipAim':'bool',
                  
-                 'neckIK':BLOCKSHARE._d_attrsTo_make.get('ikSetup')#we wanna match this one
+                 'neckIK':BLOCKSHARE._d_attrsTo_make.get('ikSetup'),#we wanna match this one
+                 'ikBezierControlShape':BLOCKSHARE._d_attrsTo_make['ikBezierControlShape']
                  }
 
 d_defaultSettings = {'version':__version__,
@@ -356,6 +359,7 @@ d_defaultSettings = {'version':__version__,
                      'proxyDirect':True,
                      'attachPoint':'end',
                      'neckIK':'ribbon',
+                     'ikBezierControlShape':'ball',
                      'ribbonParam':'blend',
                      'castVector':'up',
                      'visLabels':True,
@@ -1543,6 +1547,16 @@ def prerig(self):
                 # Anchors match the rig bezier mains: first neck handle, ikMids, neck end.
                 ml_bezierAnchors = [ml_handles[0]] + list(ml_midIKHandles or []) + [ml_handles[-1]]
                 mBezierPrerig = BEZIERIKBLOCK.prerig_bezier_curve_build(self, ml_bezierAnchors, _sizeUse)
+
+                # The neck end anchor is also ikOrientHandle and stays world aligned, so aim only its
+                # 'in' sphere: +Z runs from neck base to head, like the other anchors' spheres.
+                mEndTangent = mPrerigNull.msgList_get('bezierPrerigHandles')[-1]
+                mPrevAnchor = ml_bezierAnchors[-2]
+                SNAP.aim_atPoint(mEndTangent.mNode, mPrevAnchor.p_position, aimAxis='z-',
+                                 mode='vector', vectorUp=_worldUpVector)
+                log.info(cgmGEN.logString_msg(
+                    _str_func, 'end sphere: {0} | z- aimed at: {1}'.format(
+                        mEndTangent.p_nameShort, mPrevAnchor.p_nameShort)))
 
                 # Interior neck prerig handles ride the bezier (arc length) like the joint helpers.
                 BEZIERIKBLOCK.prerig_bezier_handles_ride(ml_handles, mBezierPrerig, mNoTransformNull)
@@ -2948,6 +2962,7 @@ def rig_shapes(self):
             ml_fkShapes = self.atBuilderUtils('shapes_fromCast', mode = 'frameHandle')#frameHandle
 
             if (str_neckIK_shapes == 'bezier' and mBlock.neckControls > 1):
+                log.info("|{0}| >> neck bezier | ikBezierControlShape: {1}".format(_str_func, BEZIERIKBLOCK.block_ik_bezier_control_shape(mBlock)))
                 BEZIERIKBLOCK.rig_shapes_bezier_ik_apply_from_fk(
                     self, ml_fkShapes, ml_fkCastTargets, mHandleFactory)
                 BEZIERIKBLOCK.rig_shapes_bezier_ik_subs(

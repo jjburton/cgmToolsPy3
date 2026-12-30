@@ -1801,7 +1801,7 @@ def segment_handle_cast_semisphere_size(
 
 
 #@cgmGEN.Timer
-def shapes_fromCast(self, targets = None, mode = 'default', aimVector = None, upVector = None, uValues = [], offset = None, size = None,f_factor = None,connectionPoints=6):
+def shapes_fromCast(self, targets = None, mode = 'default', aimVector = None, upVector = None, uValues = [], offset = None, size = None,f_factor = None,connectionPoints=6, castOrigin=None):
     """
     :parameters:
         self(RigBlocks.rigFactory)
@@ -1814,6 +1814,8 @@ def shapes_fromCast(self, targets = None, mode = 'default', aimVector = None, up
         uValues - percent based values to generate curves on nurbs loft
         offset(float) - If none, uses internal data to guess
         size(float) - Used for various modes. Most will guess if none provided
+        castOrigin(list) - limbSegmentHandle modes only. World position to cast and place from instead of
+            the target's; a side that misses then gets no shape unless every side misses
     :returns:
         
     :raises:
@@ -2527,7 +2529,7 @@ def shapes_fromCast(self, targets = None, mode = 'default', aimVector = None, up
                         else:
                             size_sphere = segment_handle_cast_semisphere_size(
                                 self.mBlock, mRigNull, offset)
-                        pos_obj = mObj.p_position
+                        pos_obj = mObj.p_position if castOrigin is None else list(castOrigin)
                         crvBase = CURVES.create_fromName(name='semiSphere',
                                                      direction = 'z+',
                                                      size = size_sphere)
@@ -2535,32 +2537,56 @@ def shapes_fromCast(self, targets = None, mode = 'default', aimVector = None, up
                         
                         l_pos = []
                         l_dist = []
+                        d_hits = {}#...castOrigin: side -> distance of real hits
+                        l_sides = []
+                        l_missPos = []
                         for i,axis in enumerate([str_orientation[1], str_orientation[2]]):
                             for ii,d in enumerate(['+','-']):
                                 
                                 if mode =='limbSegmentHandleBack' and i == 0 and ii == 1:
                                     continue
-                                p = SNAPCALLS.get_special_pos([mObj.mNode,
-                                                               str_meshShape],
-                                                              'cast',axis+d)
-                                
-                                if not p:
-                                    p = DIST.get_pos_by_axis_dist(mObj.mNode, axis+d, dist)
+                                if castOrigin is None:
+                                    p = SNAPCALLS.get_special_pos([mObj.mNode,
+                                                                   str_meshShape],
+                                                                  'cast',axis+d)
+                                    if not p:
+                                        p = DIST.get_pos_by_axis_dist(mObj.mNode, axis+d, dist)
+                                else:
+                                    p = RAYS.get_cast_pos(mObj.mNode, axis+d, 'near', str_meshShape,
+                                                          startPoint=pos_obj, maxDistance=100000)
+                                    if not p:
+                                        l_missPos.append(DIST.get_pos_by_vec_dist(
+                                            pos_obj, MATH.get_obj_vector(mObj.mNode, axis+d), dist))
+                                        continue
+                                    d_hits[axis+d] = DIST.get_distance_between_points(p, pos_obj)
+                                    l_sides.append(axis+d)
                                 l_pos.append(p)
                                 l_dist.append( DIST.get_distance_between_points(p, pos_obj) )
                                 
+                        #...castOrigin and nothing hit: keep the fallback ring so the control has a shape
+                        if not l_pos:
+                            l_pos = l_missPos
+                            l_dist = [DIST.get_distance_between_points(p, pos_obj) for p in l_pos]
                                 
                         #After we get the pos we're going to see if we have any weird ones....
                         #pprint.pprint(l_dist)
                         l_posUse = []
                         l_distUse = []
-                        _max = max(l_dist)
-                        _distCheck = MATH.average([v for v in l_dist if v is not _max]) * 2.0
+                        l_outliers = []
+                        if castOrigin is None:
+                            _max = max(l_dist)
+                            _distCheck = MATH.average([v for v in l_dist if v is not _max]) * 2.0
+                            l_outliers = [i for i,v in enumerate(l_dist) if v > _distCheck]
+                        elif d_hits:
+                            #...same rule the caller logs: real hits only, at least 3
+                            import cgm.core.mrs.lib.bezier_ik_block_utils as BEZIERIKBLOCK
+                            l_outliers = [l_sides.index(k) for k in
+                                          BEZIERIKBLOCK._bezier_cast_outlier_sides(d_hits)]
                         
                         
                         for i,p in enumerate(l_pos):
                             dist = l_dist[i]
-                            if dist > _distCheck:
+                            if i in l_outliers:
                                 continue
 
                             crv = mc.duplicate(crvBase)[0]
