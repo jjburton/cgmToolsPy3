@@ -57,7 +57,7 @@ import cgm.core.lib.position_utils as POS
 #import cgm.core.rig.joint_utils as JOINT
 #import cgm.core.rig.ik_utils as IK
 #import cgm.core.mrs.lib.block_utils as BLOCKUTILS
-#import cgm.core.mrs.lib.shared_dat as BLOCKSHARE
+import cgm.core.mrs.lib.shared_dat as BLOCKSHARE
 #import cgm.core.mrs.lib.builder_utils as BUILDUTILS
 #import cgm.core.lib.shapeCaster as SHAPECASTER
 import cgm.core.rig.general_utils as RIGGEN
@@ -1595,8 +1595,8 @@ def addJointRadiusVisualizer(self,mParent = False):
     
     mJointRadius.rename("jointRadiusVis")
     _base = self.atUtils('get_shapeOffset')*2
-    if self.jointRadius < .3:
-        self.jointRadius = self.atUtils('get_shapeOffset')
+    if self.jointRadius < .3 / BLOCKSHARE.f_jointRadiusAutoDivisor:
+        self.jointRadius = self.atUtils('get_shapeOffset') / BLOCKSHARE.f_jointRadiusAutoDivisor
         
     self.doConnectOut('jointRadius',"{0}.scale".format(mJointRadius.mNode),pushToChildren=1)    
     mJointRadius.connectParentNode(self, 'rigBlock','jointRadiusVisualize')

@@ -61,7 +61,7 @@ import cgm.core.lib.locator_utils as LOC
 import cgm.core.mrs.lib.block_utils as BLOCKUTILS
 import cgm.core.mrs.lib.blockShapes_utils as BLOCKSHAPES
 import cgm.core.mrs.lib.builder_utils as BUILDERUTILS
-#import cgm.core.mrs.lib.shared_dat as BLOCKSHARE
+import cgm.core.mrs.lib.shared_dat as BLOCKSHARE
 import cgm.core.tools.lib.snap_calls as SNAPCALLS
 import cgm.core.rig.ik_utils as IK
 import cgm.core.cgm_RigMeta as cgmRIGMETA
@@ -313,7 +313,7 @@ d_defaultSettings = {'version':__version__,
                      'numLidSplit_u':10,
                      'numLidSplit_v':8,
                      'numConLids':1,
-                     'jointRadius':1.0,
+                     'jointRadius':1.0 / BLOCKSHARE.f_jointRadiusAutoDivisor,
                      'prerigJointOrient':True,
                      'scaleSetup':False,
                      'numLidLwrShapers':5,

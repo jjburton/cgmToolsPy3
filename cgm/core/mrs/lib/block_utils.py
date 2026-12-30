@@ -8557,13 +8557,13 @@ def jointRadius_guess(self,sizeTarget = None):
         _size = TRANS.bbSize_get(sizeTarget,True)
         #print _size
         #print MATH.average(_size[0],_size[1])
-        _v = (MATH.average(_size[0],_size[1]) * .1)
+        _v = (MATH.average(_size[0],_size[1]) * .1) / BLOCKSHARE.f_jointRadiusAutoDivisor
         if self.jointRadius < _v:
             log.info("|{0}| >> changing from sizeTarget | {1} | {2}".format(_str_func,_v,sizeTarget))
             self.jointRadius = _v
             _done = True
     else:
-        _base = get_shapeOffset(self) * 2
+        _base = get_shapeOffset(self) * 2 / BLOCKSHARE.f_jointRadiusAutoDivisor
         if self.jointRadius < _base:
             self.jointRadius = _base   
 

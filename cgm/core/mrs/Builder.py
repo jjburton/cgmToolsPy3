@@ -10056,7 +10056,10 @@ class ui_createBlock(CGMUI.cgmGUI):
                 _castSize = HELPERS.helper_block_size_from_helper(mHelper, _shapeDirection)
                 d_create['size'] = _castSize
                 
-                d_create['jointRadius'] = (MATH.average(_castSize[0],_castSize[1])) * .2
+                _jointRadius = (MATH.average(_castSize[0],_castSize[1])) * .2
+                if d_create['blockType'] != 'muzzle':#...muzzle also places geo by jointRadius, stays unscaled
+                    _jointRadius /= BLOCKSHARE.f_jointRadiusAutoDivisor
+                d_create['jointRadius'] = _jointRadius
                 
             pprint.pprint(d_create)
             _mBlock = cgmMeta.createMetaNode('cgmRigBlock',**d_create)

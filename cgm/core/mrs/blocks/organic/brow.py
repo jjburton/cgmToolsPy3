@@ -61,7 +61,7 @@ import cgm.core.rig.general_utils as RIGGEN
 #import cgm.core.lib.shape_utils as SHAPES
 import cgm.core.mrs.lib.block_utils as BLOCKUTILS
 #import cgm.core.mrs.lib.builder_utils as BUILDERUTILS
-#import cgm.core.mrs.lib.shared_dat as BLOCKSHARE
+import cgm.core.mrs.lib.shared_dat as BLOCKSHARE
 #import cgm.core.tools.lib.snap_calls as SNAPCALLS
 import cgm.core.rig.ik_utils as IK
 #import cgm.core.cgm_RigMeta as cgmRIGMETA
@@ -218,7 +218,7 @@ d_defaultSettings = {'version':__version__,
                      'numBrowControl':3,
                      'numBrowJoints':3,
                      'jointDepth':-.01,
-                     'jointRadius':1.0,
+                     'jointRadius':1.0 / BLOCKSHARE.f_jointRadiusAutoDivisor,
                      'controlOffset':1,
                      'buildCenter':2,
                      'squashFactorMax':1.0,
@@ -274,9 +274,9 @@ def define(self):
                                   direction = 'z+', size = _size/4)
     
     
-    if self.jointRadius > _size/4:
+    if self.jointRadius > _size/4:#...unscaled check, so stored values survive a redefine (load, duplicate, mirror)
         log.warning("|{0}| >> jointRadius too small. Reset".format(_str_func))   
-        self.jointRadius = _size/4
+        self.jointRadius = _size/4 / BLOCKSHARE.f_jointRadiusAutoDivisor
         
     SNAP.go(_crv,self.mNode,)
     CORERIG.override_color(_crv, 'white')        

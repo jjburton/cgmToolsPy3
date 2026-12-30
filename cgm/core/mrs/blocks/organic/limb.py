@@ -283,7 +283,7 @@ d_block_profiles = {
  'ikRPAim': 'default',
  'ikRollSetup': 'control',
  'ikSetup': 'rp',
- 'jointRadius': 3.6652671087524715,
+ 'jointRadius': 3.6652671087524715 / BLOCKSHARE.f_jointRadiusAutoDivisor,
  'loftList_0': 'wideDown',
  'loftList_1': 'wideDown',
  'loftList_2': 'wideDown',
@@ -1309,8 +1309,8 @@ def form(self):
     #_size_handle = _size_width * 1.25
     _size_handle = 1.0
     
-    if self.jointRadius < .2:
-        self.jointRadius = self.atUtils('get_shapeOffset') #MATH.average([_size_width,_size_height]) * .2
+    if self.jointRadius < .2 / BLOCKSHARE.f_jointRadiusAutoDivisor:
+        self.jointRadius = self.atUtils('get_shapeOffset') / BLOCKSHARE.f_jointRadiusAutoDivisor #MATH.average([_size_width,_size_height]) * .2
     
     
     

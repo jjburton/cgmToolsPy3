@@ -91,6 +91,14 @@ def _rig_shapes_cast_aim_vector(self):
         'vector{0}'.format(CORESTRING.capFirst(_castVector)))
 
 
+def _log_ik_control_orient(self, controlLabel, mControl, mOrientSource):
+    """Boundary log: which joint an IK control took its orientation from, and its resulting world aim."""
+    _aimAxis = '{0}+'.format(self.d_orientation['str'][0])
+    log.info("|ik_control_orient| >> {0} | side={1} | source={2} | aim({3})={4}".format(
+        controlLabel, self.d_module['mirrorDirection'], mOrientSource.p_nameShort,
+        _aimAxis, mControl.getAxisVector(_aimAxis)))
+
+
 def _ik_end_cast_source_dag(self, ikEnd, mBlock, ml_handleTargets, ml_rigJoints,
                             ml_fkCastTargets=None):
     """Scene DAG whose world position drives ikEnd cast rays (not a fresh control duplicate)."""
@@ -492,6 +500,7 @@ def ik_end(self,ikEnd=None,ml_handleTargets = None, ml_rigJoints = None,ml_fkSha
             pos_ik = POS.get_bb_center(mProxyHelper.mNode)
             mIKShape.p_position = pos_ik
             mIKCrv = ml_handleTargets[self.int_handleEndIdx].doCreateAt()
+            _log_ik_control_orient(self, 'controlIK proxyHelper', mIKCrv, ml_handleTargets[self.int_handleEndIdx])
             CORERIG.shapeParent_in_place(mIKCrv.mNode, mIKShape.mNode, False)
     
         elif ikEnd in ['helper','tipBase','tipEnd','tipMid']:
@@ -500,6 +509,7 @@ def ik_end(self,ikEnd=None,ml_handleTargets = None, ml_rigJoints = None,ml_fkSha
     
             if ikEnd == 'tipBase':
                 mIKCrv = ml_handleTargets[self.int_handleEndIdx].doCreateAt()
+                _log_ik_control_orient(self, 'controlIK tipBase', mIKCrv, ml_handleTargets[self.int_handleEndIdx])
             elif ikEnd == 'tipMid':
                 mIKCrv =  mBlock.ikEndHandle.doCreateAt()
                 
@@ -643,6 +653,7 @@ def ik_base(self,ikBase = None, ml_baseJoints = None, ml_fkShapes = None):
         
             #mIKBaseShape.p_position = pos_ik
             mIKBaseCrv = ml_baseJoints[0].doCreateAt()
+            _log_ik_control_orient(self, 'controlIKBase cube', mIKBaseCrv, ml_baseJoints[0])
             mIKBaseCrv.doCopyNameTagsFromObject(ml_baseJoints[0].mNode,ignore=['cgmType'])
             CORERIG.shapeParent_in_place(mIKBaseCrv.mNode, mIKBaseShape.mNode, False)                            
 

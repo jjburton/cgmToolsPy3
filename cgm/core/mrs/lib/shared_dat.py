@@ -49,6 +49,10 @@ d_defaultAttrs= {'version':'string',#Attributes to be initialzed for any module
                 'blockMirror':'messageSimple'}
 d_defaultAttrSettings = {'blockState':'define'}
 
+#Auto assigned jointRadius values, and the minimums that bump them up, are divided by this.
+#Muzzle is excluded, it also places geometry by jointRadius.
+f_jointRadiusAutoDivisor = 1.5
+
 _l_positions = ('none','upper','lower','front','forward','back','rear','hind','top','bottom','outer','inner')
 _l_sides = ('none','left','right','center')
 
@@ -121,14 +125,14 @@ def squash_stretch_ik_share_kwargs(d_squashStretch):
 d_uiAttrDict = {'name':['nameList','cgmName','cgmNameModifier','cgmNameRoot','nameIter'],
                 'profile':['blockProfile','buildProfile'],
                 'basic':['attachPoint','attachIndex'],
-                'define':['basicShape','shapeDirection','jointRadius'],
+                'define':['basicShape','shapeDirection'],
                 'form':['numShapers','numSubShapers','formAim','shapersAim','shapersAimUp',
                         'loftSetup','loftList','loftShape','loftShapeEnd','loftShapeStart'],
                 'proxySurface':['proxyShape','proxyType',
                                 'loftSides','loftDegree','loftSplit','meshBuild','proxyBuild','proxyEnd','castVector','proxyGeoCap','proxyHardenEdge','proxySetColorAdded'],
                 'prerig':['addAim','addCog','addPivot','addScalePivot','rotPivotplace',
                           'numControls',],
-                'skeleton':['numRoll','hasJoint','rollCount'],
+                'skeleton':['jointRadius','numRoll','hasJoint','rollCount'],
                 'wiring':['blockMirror','blockParent','moduleTarget'],
                 'rig':['axisAim','axisUp','rotPivotPlace',
                        'ribbonAim','ribbonParam','ribbonConnectBy',

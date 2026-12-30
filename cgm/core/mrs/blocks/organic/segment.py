@@ -314,7 +314,7 @@ d_block_profiles = {
      'ikEnd': 'tipEnd',
      'ikOrientToWorld': True,
      'ikSetup': 'ribbon',
-     'jointRadius': 1.0,
+     'jointRadius': 1.0 / BLOCKSHARE.f_jointRadiusAutoDivisor,
      'loftList_0': 'wideDown',
      'loftList_1': 'squircleDiamond',
      'loftList_2': 'squircleDiamond',
@@ -2146,15 +2146,6 @@ def rig_prechecks(self):
                     'Bezier/bezier is not a viable path. '
                     'Bezier/Ribbon or Bezier/Parent is recommended')
 
-        # Temporary block until rigShapes_utils ik_base builds the cube from an unflipped source (MRS-002).
-        if (str_ikSetup == 'bezier'
-                and mBlock.getEnumValueString('ikBase') == 'cube'
-                and mBlock.atUtils('get_side') == 'left'
-                and mBlock.getEnumValueString('reverseSetup') != 'fkOnly'):
-            self.l_precheckErrors.append(
-                "ikBase 'cube' with bezier IK on a Left segment flips the IK root 180 deg "
-                "(known issue MRS-002). Set ikBase to 'simple' until fixed.")
-
         if mBlock.getEnumValueString('squashMeasure') == 'pointDist':
             self.l_precheckWarnings.append(
                 'squashMeasure pointDist is experimental — prefer arcLength for production rigs.')
@@ -2869,7 +2860,9 @@ def rig_shapes(self):
         
         #Figure out our handle targets...
         
-        ml_handleTargets = ml_fkJoints
+        # Left fkJoints are flipped 180 for FK mirror behavior. IK controls register an unflipped
+        # mirrorAxis, so they build from the unflipped fkAttach copies. Centre/Right have none.
+        ml_handleTargets = self.mRigNull.msgList_get('fkAttachJoints') or ml_fkJoints
         
         ml_fkCastTargets = self.mRigNull.msgList_get('fkAttachJoints')
         if not ml_fkCastTargets:
@@ -2969,7 +2962,7 @@ def rig_shapes(self):
         
         
             if mBlock.ikBase:
-                RIGSHAPES.ik_base(self,None,ml_fkJoints,ml_fkShapes)
+                RIGSHAPES.ik_base(self,None,ml_handleTargets,ml_fkShapes)
                 
             if str_ikSetup == 'rp':
                 RIGSHAPES.ik_rp(self,None,ml_ikJoints)
