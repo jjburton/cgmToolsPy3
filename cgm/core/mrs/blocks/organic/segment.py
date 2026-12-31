@@ -5116,10 +5116,20 @@ def rig_cleanUp(self):
         #mDynGroup.dynFollow.p_parent = self.mConstrainNull
         
         if self.b_scaleSetup:
+            # Root defaults to its own attachDriver, not the attachPoint driver.
             BUILDUTILS.scaleSetup_dynParentDefaultIndex(
-                self, mRoot, mDynGroup, mBlock=mBlock, ml_targetDynParents=ml_targetDynParents)
-        
-        BUILDUTILS.scaleSetup_scaleSpacePuppetDefault(self, mRoot, mBlock)
+                self, mRoot, mDynGroup, mBlock=mBlock, mTarget=mAttachDriver)
+            # scaleSpace (only exists when root_dynParentScaleMode is space): parent cog when there is one.
+            # parentToDriver asks for the driver's scale, so it stays on the attachDriver.
+            mScaleTarget = mAttachDriver
+            if not mBlock.parentToDriver:
+                mScaleTarget = self.md_dynTargetsParent.get('cog') or mAttachDriver
+            BUILDUTILS.scaleSetup_dynParentDefaultIndex(
+                self, mRoot, mDynGroup, mBlock=mBlock, mTarget=mScaleTarget, attrs=['scaleSpace'])
+            for _a in ['space', 'orientTo', 'follow', 'scaleSpace']:
+                if mRoot.hasAttr(_a):
+                    log.info("|{0}| >> Root default | {1}: {2}".format(
+                        _str_func, _a, ATTR.get_enumValueString(mRoot.mNode, _a)))
         
         ml_endDynParents.insert(0, mRoot)
         if self.b_scaleSetup:
